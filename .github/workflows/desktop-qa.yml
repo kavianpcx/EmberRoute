@@ -1,0 +1,52 @@
+name: Desktop proxy preview QA
+on:
+  push:
+    branches: [preview/desktop-proxy]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            platform: windows
+            arch: amd64
+            extension: zip
+          - runner: macos-15
+            platform: darwin
+            arch: arm64
+            extension: tar.gz
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Test native authenticated SOCKS traffic and teardown
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          EXT: ${{ matrix.extension }}
+        run: |
+          set -euo pipefail
+          test "$(go env GOOS)" = "$PLATFORM"
+          test "$(go env GOARCH)" = "$ARCH"
+          name="sing-box-1.14.9-${PLATFORM}-${ARCH}.${EXT}"
+          curl -fsSL --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/$name" -o "$name"
+          EMBER_TEST_ARCHIVE="$name" go test -v -count=1 -timeout 50s ./...
+      - name: Build native development executable
+        run: |
+          set -euo pipefail
+          suffix=
+          if [[ $(go env GOOS) == windows ]]; then suffix=.exe; fi
+          go build -buildvcs=false -trimpath -o "EmberRoute$suffix"
