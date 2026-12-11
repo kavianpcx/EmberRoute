@@ -1,1 +1,105 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>EmberRoute Desktop</title><link rel="stylesheet" href="/app.css"><script defer src="/app.js"></script><main><p class="eyebrow">01 / DESKTOP PREVIEW</p><h1>EmberRoute<span>.</span></h1><p class="muted">Start a local SOCKS5 proxy with your own sing-box profile. Your computer’s network settings won’t change.</p><section><label for="profile">Profile JSON</label><textarea id="profile" spellcheck="false" autocomplete="off" placeholder="Paste one outbound or OpenVPN endpoint object"></textarea><div><button id="start">Start proxy</button><button id="stop" class="secondary">Stop</button></div><p id="status" role="status">Stopped</p><p id="details" hidden></p></section><p class="muted fine">Only apps configured to use the proxy are routed. A running proxy does not confirm the remote server is reachable. Close the launcher after stopping the proxy.</p></main></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#110d0f">
+  <title>EmberRoute Desktop</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="icon-logo" viewBox="0 0 24 24"><path d="M12 2c1 5 6 6 6 13a6 6 0 0 1-12 0c0-3 2-6 4-7 0 3 2 4 2 4s2-4 0-10Z"/><path d="M11 18c0-2 1-3 2-4 1 1 2 2 2 4"/></symbol>
+    <symbol id="icon-home" viewBox="0 0 24 24"><path d="m3 11 9-7 9 7M5 10v10h5v-6h4v6h5V10"/></symbol>
+    <symbol id="icon-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h1m-1 6h1m-1 6h1"/></symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M9 3h6l.5 2.5 2 .9 2.2-1.2 2.2 3.8-1.8 1.8v2.4l1.8 1.8-2.2 3.8-2.2-1.2-2 .9-.5 2.5H9l-.5-2.5-2-.9-2.2 1.2-2.2-3.8L4 13.2v-2.4L2.1 9l2.2-3.8 2.2 1.2 2-.9L9 3Z"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="icon-stack" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="icon-link" viewBox="0 0 24 24"><path d="m10 13 4-4M7 15l-1 1a3 3 0 0 0 4 4l4-4a3 3 0 0 0 0-4m3-3 1-1a3 3 0 0 0-4-4l-4 4a3 3 0 0 0 0 4"/></symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="icon-power" viewBox="0 0 24 24"><path d="M12 3v9m-5-7a8 8 0 1 0 10 0"/></symbol>
+    <symbol id="icon-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/></symbol>
+  </svg>
+
+  <aside class="rail">
+    <div class="brand"><svg aria-hidden="true"><use href="#icon-logo"/></svg><span>EmberRoute<small>DESKTOP PREVIEW</small></span></div>
+    <nav aria-label="Sections">
+      <button type="button" class="nav" data-view="home"><svg aria-hidden="true"><use href="#icon-home"/></svg>Home</button>
+      <button type="button" class="nav" data-view="configs" aria-current="page"><svg aria-hidden="true"><use href="#icon-list"/></svg>Configs</button>
+      <button type="button" class="nav" data-view="settings"><svg aria-hidden="true"><use href="#icon-settings"/></svg>Settings</button>
+    </nav>
+    <p class="rail-caption">Your servers. Your choice.</p>
+  </aside>
+
+  <main>
+    <section id="view-configs" class="view">
+      <header class="masthead">
+        <div>
+          <p class="eyebrow">01 / PROFILE LIBRARY</p>
+          <h1>Configs</h1>
+          <p>Import profiles and organize subscription collections.</p>
+        </div>
+        <button type="button" class="accent" id="new-profile"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Import</button>
+      </header>
+      <div class="collection-bar">
+        <span id="counts">0 profiles</span>
+        <button type="button" class="quiet" id="new-group"><svg aria-hidden="true"><use href="#icon-stack"/></svg>Import collection</button>
+      </div>
+      <div id="library"></div>
+      <section id="empty" class="empty">
+        <span class="empty-icon"><svg aria-hidden="true"><use href="#icon-stack"/></svg></span>
+        <h2>No configs yet</h2>
+        <p>Use a share link, an outbound JSON profile, or a pasted collection.</p>
+        <button type="button" id="empty-import">Add your first config</button>
+      </section>
+      <p class="fine">This session’s profiles are kept in memory only. Closing this page clears the library.</p>
+    </section>
+    <section id="view-home" class="view" hidden>
+      <header class="masthead"><div><p class="eyebrow">02 / PROXY SESSION</p><h1>Home</h1><p>Run a local SOCKS5 proxy through one selected config.</p></div></header>
+      <section class="info-panel"><h2>Connection details</h2><p id="details" hidden></p><p id="no-details">Connect first to get your local SOCKS5 address and access credentials.</p></section>
+      <p class="fine">Configure your apps individually. A listening local proxy does not confirm the remote server is reachable. Click Disconnect before closing the launcher.</p>
+    </section>
+    <section id="view-settings" class="view" hidden>
+      <header class="masthead"><div><p class="eyebrow">03 / DESKTOP PREVIEW</p><h1>Settings</h1><p>Know what is shared and how your traffic is routed.</p></div></header>
+      <section class="info-panel"><h2>Session privacy</h2><p>Config data stays in this page’s memory. No telemetry or automatic subscription requests. A running proxy uses a restricted temporary configuration file until disconnected.</p></section>
+      <section class="info-panel"><h2>Local SOCKS5 only</h2><p>No system-wide VPN, kill switch, system proxy changes or OS installer. Unsupported link variants are rejected rather than silently modified.</p></section>
+    </section>
+    <footer class="connect-panel" aria-label="Proxy status">
+      <span class="connection-icon"><svg aria-hidden="true"><use href="#icon-power"/></svg></span>
+      <div class="connection-state"><strong id="active-profile">No config selected</strong><span id="status" role="status">Disconnected</span></div>
+      <button type="button" class="accent" id="start" disabled><svg aria-hidden="true"><use href="#icon-power"/></svg>Connect</button>
+      <button type="button" id="stop" hidden>Disconnect</button>
+    </footer>
+  </main>
+
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <form id="import-form">
+      <h2 id="import-title">Import config</h2>
+      <p id="import-caption">Enter one share link or an outbound JSON profile.</p>
+      <label id="group-label" for="group-name" hidden>Collection name</label>
+      <input id="group-name" maxlength="70" placeholder="My collection" hidden>
+      <label for="profile">Profile contents</label>
+      <textarea id="profile" spellcheck="false" autocomplete="off" placeholder="Paste config here"></textarea>
+      <label for="file" class="file-label">Or open a local .json / .txt file</label>
+      <input type="file" id="file" accept=".json,.txt,application/json,text/plain">
+      <p id="import-feedback" class="feedback" role="status"></p>
+      <div class="dialog-actions"><button type="button" id="import-cancel">Cancel</button><button type="submit" class="accent" id="import-confirm">Import</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="share-dialog" aria-labelledby="share-title">
+    <h2 id="share-title">Share config</h2>
+    <p class="warning" id="share-warning">Links, QR codes and exported files contain access credentials. Share them only with people you trust.</p>
+    <div class="share-actions" aria-describedby="share-warning">
+      <button type="button" id="copy-share">Copy link</button>
+      <button type="button" id="qr-share">Show QR</button>
+      <button type="button" id="export-share">Export file</button>
+    </div>
+    <img id="qr-image" width="270" height="270" alt="QR code for the selected config" hidden>
+    <textarea id="manual-copy" readonly aria-label="Config secret" hidden></textarea>
+    <p id="share-feedback" role="status" class="feedback"></p>
+    <div class="dialog-actions"><button type="button" id="share-close">Done</button></div>
+  </dialog>
+</body>
+</html>

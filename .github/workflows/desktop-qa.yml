@@ -1,7 +1,7 @@
 name: Desktop proxy preview QA
 on:
   push:
-    branches: [preview/desktop-proxy]
+    branches: [preview/desktop-proxy, qa/desktop-configs]
 permissions:
   contents: read
 jobs:

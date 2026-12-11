@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -18,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/skip2/go-qrcode"
 )
 
 //go:embed index.html
@@ -32,6 +35,15 @@ type supervisor struct {
 	mu     sync.Mutex
 	engine string
 	active *child
+}
+
+func (s *supervisor) state() object {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil {
+		return object{"state": "Disconnected"}
+	}
+	return object{"state": "Listening", "address": s.active.address, "username": "ember", "password": s.active.password}
 }
 
 func (s *supervisor) stop() {
@@ -145,7 +157,7 @@ func serve(s *supervisor) error {
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if r.Host != host {
 			http.Error(w, "invalid host", 403)
@@ -183,6 +195,38 @@ func serve(s *supervisor) error {
 			if e != nil {
 				out = object{"error": e.Error()}
 			}
+		case "/import":
+			r.Body = http.MaxBytesReader(w, r.Body, configLimit)
+			buf, e := io.ReadAll(r.Body)
+			if e != nil {
+				out = object{"error": "configuration exceeds 512 KB"}
+				break
+			}
+			profiles, e := parseCollection(string(buf))
+			if e != nil {
+				out = object{"error": e.Error()}
+			} else {
+				out = object{"profiles": profiles}
+			}
+		case "/qr":
+			r.Body = http.MaxBytesReader(w, r.Body, 2048)
+			buf, e := io.ReadAll(r.Body)
+			if e != nil {
+				out = object{"error": "configuration is too large for sharing by QR"}
+				break
+			}
+			if _, e = parseUserProfile(string(buf)); e != nil {
+				out = object{"error": "QR requires one valid profile"}
+				break
+			}
+			png, e := qrcode.Encode(string(buf), qrcode.Medium, 360)
+			if e != nil {
+				out = object{"error": "configuration is too large for sharing by QR"}
+			} else {
+				out = object{"image": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)}
+			}
+		case "/state":
+			out = s.state()
 		case "/stop":
 			s.stop()
 			out = object{"state": "Stopped"}
