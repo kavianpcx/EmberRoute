@@ -1,0 +1,103 @@
+name: Publish Android alpha APK
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Android alpha tag matching the manifest, for example v0.1.0-alpha.1
+        type: string
+        required: true
+      commit:
+        description: Exact main commit SHA to test and release
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: android-apk-release
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require an explicitly selected main SHA and alpha tag
+        env:
+          REQUESTED_SHA: ${{ inputs.commit }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = kavianpcx/EmberRoute
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          [[ "$REQUESTED_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[1-9][0-9]*$ ]]
+  qa:
+    needs: gate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android-qa.yml
+    with:
+      retain_unsigned: true
+  sign:
+    needs: qa
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: EmberRoute-release-input
+          path: input
+      - name: Ensure pinned Android Build Tools are present
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;35.0.0'
+          fi
+      - name: Sign, verify, and checksum the public APK
+        env:
+          EMBER_RELEASE_BUNDLE: ${{ secrets.EMBER_ANDROID_SIGNING }}
+          EMBER_SIGNER_SHA256: ${{ vars.EMBER_ANDROID_CERT_SHA256 }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          bash scripts/sign-android-prerelease.sh input/EmberRoute-unsigned.apk "dist/EmberRoute-${RELEASE_TAG}-android.apk" "$RELEASE_TAG"
+          (cd dist && sha256sum -- *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: EmberRoute-signed-android
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: EmberRoute-signed-android
+          path: dist
+      - name: Publish new prerelease without replacing an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          exact_tag="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" --jq '.[] | select(.ref == "refs/tags/'"$RELEASE_TAG"'") | .ref')"
+          test -z "$exact_tag" || { echo "Existing tag will not be replaced." >&2; exit 1; }
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease --latest=false --title "EmberRoute $RELEASE_TAG for Android" \
+            --notes 'Android alpha APK, signed for direct installation. Native emulator QA exercised VLESS TCP, VPN teardown and profile sharing. Other tunnel variants, physical devices, Windows, macOS and iOS are not covered by this release.' \
+            "dist/EmberRoute-${RELEASE_TAG}-android.apk" dist/SHA256SUMS
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false

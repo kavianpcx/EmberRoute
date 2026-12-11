@@ -4,6 +4,11 @@ on:
     branches: [main, 'qa/android-*']
     paths: ['app/**', 'scripts/**', 'tests/**', '.github/workflows/android-qa.yml']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      retain_unsigned:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -122,3 +127,17 @@ jobs:
           name: EmberRoute-native-QA
           path: build/qa/
           if-no-files-found: warn
+      - name: Retain the exact pre-signing APK for release
+        if: inputs.retain_unsigned == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/release-input
+          cp build/apk-stage/aligned.apk build/release-input/EmberRoute-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        if: inputs.retain_unsigned == true
+        with:
+          name: EmberRoute-release-input
+          path: build/release-input/EmberRoute-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
