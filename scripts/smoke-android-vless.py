@@ -91,6 +91,13 @@ class Device:
             time.sleep(.25)
         raise AssertionError(f"Android UI did not expose a field labeled: {label}")
 
+    def fixture_reachable(self, port, marker):
+        response = self.shell("am", "instrument", "-w", "-r", "-e", "port", port,
+                              "-e", "marker", marker, "-e", "reach_fixture", "true",
+                              PROBE+"/.HttpProbe", capture_output=True, text=True, timeout=12).stdout
+        if "route_probe=fixture-reachable" not in response or "INSTRUMENTATION_CODE: -1" not in response:
+            raise AssertionError(f"Android emulator could not reach the local VLESS test server before connecting: {response}")
+
     def probe(self, port, marker, expect_route):
         response = self.shell("am", "instrument", "-w", "-r", "-e", "port", port,
                               "-e", "marker", marker, "-e", "expect_route",
@@ -166,7 +173,7 @@ def fixture(binary, work, output):
                 vless_port = test.getsockname()[1]
             identity = str(uuid.uuid4())
             config = {
-                "log": {"disabled": True},
+                "log": {"level": "info"},
                 "inbounds": [{"type":"vless", "tag":"fixture", "listen":HOST, "listen_port":vless_port,
                               "users":[{"name":"qa", "uuid":identity}]}],
                 "outbounds":[{"type":"direct", "tag":"marker"}],
@@ -191,7 +198,7 @@ def fixture(binary, work, output):
                             time.sleep(.10)
                     else:
                         raise RuntimeError("The host fixture never listened")
-                    yield f"vless://{identity}@{EMU_HOST}:{vless_port}?type=tcp", marker_port, marker
+                    yield f"vless://{identity}@{EMU_HOST}:{vless_port}?type=tcp", marker_port, marker, vless_port
                 finally:
                     if process.poll() is None:
                         process.terminate()
@@ -213,8 +220,9 @@ def smoke(args):
         signed = build_probe(work)
         device.command("install", signed, timeout=35)
         binary = Path(args.core).resolve() if args.core else upstream(work)
-        with fixture(binary, work, output) as (uri, port, marker):
+        with fixture(binary, work, output) as (uri, port, marker, server_port):
             device.text("Not connected")
+            device.fixture_reachable(server_port, marker)
             device.probe(port, marker, False)
             device.text("Home")
             device.text("Configs")
@@ -224,6 +232,16 @@ def smoke(args):
             device.fill("Share link, JSON or inline OpenVPN profile", uri)
             device.tap("Save", package=APP)
             device.text("CI-VLESS · Selected")
+            # Exercise the actual named config and privacy interstitial, without
+            # exporting a share URI or keeping a screenshot of the credential.
+            device.tap("Configs", package=APP)
+            device.tap("Options for CI-VLESS", package=APP, description=True)
+            device.tap("Share config", package=APP)
+            device.text("Share private credentials?")
+            device.tap("Continue", package=APP)
+            device.tap("Show QR code", package=APP)
+            device.wait("Private QR is rendered", lambda n: n.get("content-desc") == "Private config QR code")
+            device.tap("Done", package=APP)
             device.tap("Home", package=APP)
             device.text("Not connected")
             device.tap("Connect", package=APP, description=True)
@@ -235,16 +253,7 @@ def smoke(args):
             device.tap("Disconnect", package=APP, description=True)
             device.text("Not connected")
             device.probe(port, marker, False)
-            # Exercise the actual named config and privacy interstitial, without
-            # exporting a share URI or keeping a screenshot of the credential.
-            device.tap("Configs", package=APP)
-            device.tap("Options for CI-VLESS", package=APP, description=True)
-            device.tap("Share config", package=APP)
-            device.text("Share private credentials?")
-            device.tap("Continue", package=APP)
-            device.tap("Show QR code", package=APP)
-            device.wait("Private QR is rendered", lambda n: n.get("content-desc") == "Private config QR code")
-            device.tap("Done", package=APP)
+
         device.command("uninstall", PROBE, timeout=20)
     print("PASS real Android UI + VpnService: no marker before, exact marker through VLESS, no marker after")
 

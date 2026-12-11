@@ -27,14 +27,30 @@ public final class HttpProbe extends Instrumentation {
             boolean expectRoute = "true".equals(args.getString("expect_route"));
             if (port < 1 || port > 65535 || !marker.matches("emberqa-[a-f0-9]{32}"))
                 throw new IllegalArgumentException("Invalid fixture parameters");
+            boolean preflight = "true".equals(args.getString("reach_fixture"));
+            String phase = "connect";
             String actual;
+            if (preflight) {
+                try (Socket fixture = new Socket()) {
+                    fixture.connect(new InetSocketAddress("10.0.2.2", port), 2_500);
+                    result.putString("route_probe", "fixture-reachable");
+                    finish(Activity.RESULT_OK, result);
+                } catch (IOException failure) {
+                    result.putString("route_probe", "fixture-unreachable");
+                    result.putString("route_diagnostic", "host-preflight: " + failure);
+                    finish(Activity.RESULT_CANCELED, result);
+                }
+                return;
+            }
             try (Socket socket = new Socket()) {
                 // TEST-NET-1; the runner blocks this destination outside the fixture tunnel.
                 socket.connect(new InetSocketAddress("192.0.2.55", port), 2_500);
+                phase = "request";
                 socket.setSoTimeout(2_500);
                 socket.getOutputStream().write(
                     "GET /marker HTTP/1.0\r\nHost: fixture.invalid\r\nConnection: close\r\n\r\n"
                         .getBytes(StandardCharsets.US_ASCII));
+                phase = "response";
                 ByteArrayOutputStream response = new ByteArrayOutputStream();
                 byte[] chunk = new byte[512];
                 while (response.size() < 2048) {
@@ -45,6 +61,7 @@ public final class HttpProbe extends Instrumentation {
                 actual = response.toString("US-ASCII");
             } catch (IOException notReachable) {
                 actual = null;
+                result.putString("route_diagnostic", phase + ": " + notReachable);
             }
             boolean routed = actual != null && actual.startsWith("HTTP/1.0 200 ")
                 && actual.endsWith("\r\n\r\n" + marker + "\n");
