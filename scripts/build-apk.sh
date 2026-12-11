@@ -25,6 +25,8 @@ javac --release 11 -cp "$android:classes.jar:$zxing" -d classes "${sources[@]}"
 jar cf app.jar -C classes .
 "$tools/d8" --min-api 26 --lib "$android" --output payload app.jar classes.jar "$zxing"
 cp -R jni/. payload/lib/
+mkdir -p payload/assets/licenses
+cp ../../licenses/ZXing-Apache-2.0.txt payload/assets/licenses/
 (cd payload && zip -q -r -6 ../unsigned.apk .)
 "$tools/zipalign" -P 16 -f 4 unsigned.apk aligned.apk
 if [[ -n "${EMBER_KEYSTORE:-}" ]]; then
