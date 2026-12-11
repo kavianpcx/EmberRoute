@@ -1,0 +1,5 @@
+EmberRoute source is licensed GPL-3.0-or-later.
+The independent Android client uses sing-box by SagerNet/nekohasekai, GPL-3.0-or-later.
+Pinned source: https://github.com/SagerNet/sing-box/tree/45705f2fd5aaece9b64ee55802b5ec04e658c6a0
+Android bindings are generated with https://github.com/SagerNet/gomobile/tree/v0.1.13.
+This is not the upstream SFA application and is not affiliated with it.

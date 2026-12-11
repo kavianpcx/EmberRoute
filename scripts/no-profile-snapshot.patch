@@ -1,0 +1,16 @@
+diff --git a/experimental/libbox/log.go b/experimental/libbox/log.go
+--- a/experimental/libbox/log.go
++++ b/experimental/libbox/log.go
+@@ -61,10 +61,8 @@ func configSnapshotPath() string {
+ 	return filepath.Join(sBasePath, "configuration.json")
+ }
+ 
+-func saveConfigSnapshot(configContent string) {
+-	snapshotPath := configSnapshotPath()
+-	os.WriteFile(snapshotPath, []byte(configContent), 0o666)
+-	chownReport(snapshotPath)
++func saveConfigSnapshot(_ string) {
++	// EmberRoute does not persist plaintext connection profiles for crash reports.
+ }
+ 
+ func redirectStderr(path string) error {

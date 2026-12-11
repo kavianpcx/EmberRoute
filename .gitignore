@@ -1,0 +1,7 @@
+build/
+*.apk
+*.aar
+*.jks
+*.keystore
+local.properties
+libbox-sources.jar
