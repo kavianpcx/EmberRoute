@@ -27,22 +27,39 @@ final class ProfileStore {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
         return g.generateKey();
     }
-    List<Profile> load() throws Exception {
-        List<Profile> profiles=new ArrayList<>();
-        String v=prefs.getString("profiles",null);if(v==null)return profiles;
+    private JSONArray decrypt(String keyName)throws Exception{
+        String v=prefs.getString(keyName,null);if(v==null)return new JSONArray();
         String[] parts=v.split(":",2);
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.getDecoder().decode(parts[0])));
-        JSONArray a=new JSONArray(new String(c.doFinal(Base64.getDecoder().decode(parts[1])),StandardCharsets.UTF_8));
+        return new JSONArray(new String(c.doFinal(Base64.getDecoder().decode(parts[1])),StandardCharsets.UTF_8));
+    }
+    private String encrypt(JSONArray a)throws Exception{
+        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());
+        Base64.Encoder e=Base64.getEncoder();
+        return e.encodeToString(c.getIV())+":"+e.encodeToString(c.doFinal(a.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+    List<Profile> load() throws Exception {
+        List<Profile> profiles=new ArrayList<>();
+        JSONArray a=decrypt("profiles");
         for(int i=0;i<a.length();i++)profiles.add(Profile.saved(a.getString(i)));
         return profiles;
     }
-    void save(List<Profile> list,int selected) throws Exception {
-        JSONArray a=new JSONArray(); for(Profile p:list)a.put(p.stored());
-        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());
-        Base64.Encoder e=Base64.getEncoder();
-        String out=e.encodeToString(c.getIV())+":"+e.encodeToString(c.doFinal(a.toString().getBytes(StandardCharsets.UTF_8)));
-        if(!prefs.edit().putString("profiles",out).putInt("selected",selected).commit()) throw new IllegalStateException("Profile storage unavailable.");
+    List<Subscription> subscriptions()throws Exception{
+        List<Subscription> entries=new ArrayList<>();
+        JSONArray a=decrypt("subscriptions");
+        for(int i=0;i<a.length();i++)entries.add(Subscription.from(a.getJSONObject(i)));
+        return entries;
+    }
+    void save(List<Profile> list,int selected)throws Exception{save(list,selected,null);}
+    void save(List<Profile> list,int selected,List<Subscription> subs)throws Exception{
+        JSONArray a=new JSONArray();for(Profile p:list)a.put(p.stored());
+        SharedPreferences.Editor edit=prefs.edit().putString("profiles",encrypt(a)).putInt("selected",selected);
+        if(subs!=null){
+            JSONArray b=new JSONArray();for(Subscription s:subs)b.put(s.json());
+            edit.putString("subscriptions",encrypt(b));
+        }
+        if(!edit.commit())throw new IllegalStateException("Profile storage unavailable.");
     }
     int selected(){return prefs.getInt("selected",0);}
     boolean smart(){return prefs.getBoolean("smart",false);}

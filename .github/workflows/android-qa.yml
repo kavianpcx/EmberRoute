@@ -55,6 +55,11 @@ jobs:
           export EMBER_KEYSTORE="$RUNNER_TEMP/qa-only.jks"
           keytool -genkeypair -keystore "$EMBER_KEYSTORE" -storepass:env EMBER_STOREPASS -keypass:env EMBER_KEYPASS -alias "$EMBER_ALIAS" -keyalg RSA -keysize 3072 -dname 'CN=EmberRoute local QA, O=Test only' -validity 30
           scripts/build-apk.sh
+          curl --proto '=https' -fsSL --retry 2 https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar -o "$RUNNER_TEMP/ember-json.jar"
+          printf '%s  %s\n' 3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796 "$RUNNER_TEMP/ember-json.jar" | sha256sum -c
+          export EMBER_JSON_JAR="$RUNNER_TEMP/ember-json.jar"
+          scripts/test-profiles.sh
+          scripts/test-config-sharing.sh
       - name: Capture the running app
         run: |
           set -euo pipefail

@@ -13,6 +13,43 @@ final class Profile {
     final String name, type, host;
     final int port;
     final JSONObject node;
+    private static final String EMBER_LINK="emberroute://profile/";
+    String link="", group="";
+    Profile withGroup(String group){this.group=group;return this;}
+    static boolean isShareURI(String input){
+        return input.startsWith("vless://")||input.startsWith("vmess://")||input.startsWith("trojan://")||input.startsWith("ss://");
+    }
+    static Profile importConfig(String name,String raw)throws Exception{
+        String value=raw.trim();
+        if(value.startsWith(EMBER_LINK)){
+            if(value.length()>LIMIT)throw new IllegalArgumentException("Config is too large.");
+            Profile imported=saved(new String(Base64.getUrlDecoder().decode(value.substring(EMBER_LINK.length())),StandardCharsets.UTF_8));
+            return new Profile(name.trim().isEmpty()?imported.name:name,imported.node);
+        }
+        if(name.trim().isEmpty()||name.matches("Server [0-9]+")){
+            String label="";
+            try{
+                if(value.startsWith("vmess://")){
+                    String body=value.substring(8);
+                    byte[] bytes;
+                    try{bytes=Base64.getDecoder().decode(body);}catch(IllegalArgumentException ex){bytes=Base64.getUrlDecoder().decode(body);}
+                    label=new JSONObject(new String(bytes,StandardCharsets.UTF_8)).optString("ps","");
+                }else{label=new URI(value).getFragment();}
+            }catch(Exception ignored){}
+            if(label!=null){
+                label=label.replaceAll("\\p{Cntrl}"," ").trim();
+                if(!label.isEmpty())name=label.substring(0,Math.min(80,label.length()));
+            }
+            if(name.trim().isEmpty())name="Imported profile";
+        }
+        Profile result=parse(name,value);
+        if(isShareURI(value))result.link=value;
+        return result;
+    }
+    String shareLink()throws Exception{
+        if(isShareURI(link))return link;
+        return EMBER_LINK+Base64.getUrlEncoder().withoutPadding().encodeToString(obj("name",name,"node",node).toString().getBytes(StandardCharsets.UTF_8));
+    }
     private static JSONObject obj(Object... a) throws JSONException {
         JSONObject o = new JSONObject();
         for (int i = 0; i < a.length; i += 2) o.put((String)a[i], a[i+1]);
@@ -76,10 +113,12 @@ final class Profile {
             }
         }
     }
-    String stored() throws JSONException { return obj("name",name,"node",node).toString(); }
+    String stored() throws JSONException { return obj("name",name,"node",node,"link",link,"group",group).toString(); }
     static Profile saved(String data) throws Exception {
         JSONObject o=new JSONObject(data);
-        return new Profile(o.getString("name"),o.getJSONObject("node"));
+        Profile p=new Profile(o.getString("name"),o.getJSONObject("node"));
+        String source=o.optString("link");if(isShareURI(source)&&source.length()<=LIMIT)p.link=source;
+        p.group=o.optString("group");return p;
     }
     static Profile manual(String name,String type,String host,String port,String user,String secret,String proof) throws Exception {
         JSONObject n=obj("type",type,"server",host.trim(),"server_port",Integer.parseInt(port.trim()));
@@ -118,6 +157,7 @@ final class Profile {
             addTransport(n,j.optString("net","tcp"),j.optString("path","/"),j.optString("host",""));
             return new Profile(name,n);
         }
+        if(s.startsWith("ss://"))return shadowsocks(name,s);
         URI u=new URI(s);
         String scheme=u.getScheme();
         if("vless".equals(scheme)||"trojan".equals(scheme)){
@@ -201,6 +241,25 @@ final class Profile {
     }
     private static IllegalArgumentException unsupported(String key){
         return new IllegalArgumentException("This OpenVPN profile uses an unsupported directive: "+key.replaceAll("[^A-Za-z0-9_-]","?"));
+    }
+    private static String credential64(String text){
+        byte[] decoded;
+        try{decoded=Base64.getUrlDecoder().decode(text);}catch(IllegalArgumentException ex){decoded=Base64.getDecoder().decode(text);}
+        return new String(decoded,StandardCharsets.UTF_8);
+    }
+    private static Profile shadowsocks(String name,String link)throws Exception{
+        String encoded=link.substring(5).split("#",2)[0];
+        if(encoded.contains("?"))throw new IllegalArgumentException("Shadowsocks plugins and extensions are not enabled.");
+        if(!encoded.contains("@"))encoded=credential64(encoded);
+        URI u=new URI("ss://"+encoded);
+        if(u.getHost()==null||u.getPort()<1||u.getUserInfo()==null||u.getFragment()!=null||
+            (u.getPath()!=null&&!u.getPath().isEmpty()&&!u.getPath().equals("/"))||u.getQuery()!=null)
+            throw new IllegalArgumentException("The Shadowsocks link lacks a valid server, port or credential.");
+        String secret=u.getUserInfo();if(!secret.contains(":"))secret=credential64(secret);
+        String[] parts=secret.split(":",2);
+        if(parts.length!=2||!parts[0].matches("(?:(?:aes-(?:128|192|256)-gcm|chacha20-ietf-poly1305|xchacha20-ietf-poly1305)|2022-blake3-(?:aes-128-gcm|aes-256-gcm|chacha20-poly1305))"))
+            throw new IllegalArgumentException("This Shadowsocks cipher is not enabled.");
+        return new Profile(name,obj("type","shadowsocks","server",u.getHost().replace("[","").replace("]",""),"server_port",u.getPort(),"method",parts[0],"password",parts[1]));
     }
     private static String decode(String s) throws Exception { return URLDecoder.decode(s,StandardCharsets.UTF_8.name()); }
     private static void addTransport(JSONObject n,String type,String path,String host) throws Exception {

@@ -4,6 +4,9 @@ import android.app.*;
 import android.content.*;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.qrcode.QRCodeWriter;
 import android.graphics.drawable.*;
 import android.net.Uri;
 import android.net.VpnService;
@@ -25,7 +28,11 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private ProfileStore store;
     private List<Profile> profiles=new ArrayList<>();
-    private boolean readable=true, choosing;
+    private List<Subscription> subscriptions=new ArrayList<>();
+    private final Set<String> expanded=new HashSet<>(), refreshing=new HashSet<>();
+    private final Map<Profile,Long> latencies=new IdentityHashMap<>();
+    private final ExecutorService pings=Executors.newFixedThreadPool(6);
+    private boolean readable=true, choosing, sortPing, measuring;
     private int tab, selected, pending, chooseGeneration;
     private LinearLayout body;
     private final BroadcastReceiver changes=new BroadcastReceiver(){
@@ -34,14 +41,14 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         store=new ProfileStore(this);
-        try{profiles=store.load();selected=Math.min(store.selected(),Math.max(0,profiles.size()-1));}
+        try{profiles=store.load();subscriptions=store.subscriptions();selected=Math.min(store.selected(),Math.max(0,profiles.size()-1));}
         catch(Exception e){readable=false;}
         IntentFilter f=new IntentFilter(TunnelService.CHANGE);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(changes,f,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(changes,f);
         draw();
     }
-    @Override public void onDestroy(){unregisterReceiver(changes);worker.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){unregisterReceiver(changes);worker.shutdownNow();pings.shutdownNow();super.onDestroy();}
     private int dp(int px){return Math.round(px*getResources().getDisplayMetrics().density);}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
     private GradientDrawable shape(int color,int border,int rad){
@@ -68,6 +75,10 @@ public final class MainActivity extends Activity {
         TextView caption=text("PERSONAL TUNNEL",10,MUTED,true);caption.setLetterSpacing(.15f);add(word,caption,1);
         top.addView(word,new LinearLayout.LayoutParams(0,-2,1));
         ImageButton plus=iconButton(R.drawable.ic_add,"Add a profile",this::addChoice, CARD, EDGE, WHITE);
+        if(tab==1&&readable){
+            ImageButton qr=iconButton(R.drawable.ic_scan,"Scan configuration QR code",this::scanQr,CARD,EDGE,WHITE);
+            LinearLayout.LayoutParams qp=new LinearLayout.LayoutParams(dp(48),dp(48));qp.rightMargin=dp(7);top.addView(qr,qp);
+        }
         top.addView(plus,new LinearLayout.LayoutParams(dp(48),dp(48)));add(root,top,0);
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=column();
         body.setPadding(0,0,0,dp(22));scroll.addView(body);
@@ -155,20 +166,180 @@ public final class MainActivity extends Activity {
         LinearLayout item=column();item.setPadding(dp(15),dp(12),dp(15),dp(15));item.setBackground(shape(CARD,EDGE,18));return item;
     }
     private void list(){
-        heading("CONFIGURATION","Configs","Add or edit your own profiles. Use the + at the top to get started.");
-        if(profiles.isEmpty())add(body,text("No profiles yet. Paste a link, open a JSON file, or enter server details.",16,MUTED,false),17);
-        for(int i=0;i<profiles.size();i++){
-            int index=i;Profile v=profiles.get(i);LinearLayout item=card();
-            add(item,text(v.name+(i==selected?" · Selected":""),18,WHITE,true),0);
-            add(item,text(pretty(v.type)+" · "+v.host+":"+v.port,14,MUTED,false),3);
-            LinearLayout row=new LinearLayout(this);
-            String[] names={"Select","Edit","Remove"};
-            Runnable[] actions={()->save(new ArrayList<>(profiles),index),()->importForm(index,null),()->remove(index)};
-            for(int j=0;j<names.length;j++){
-                LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(2),0,dp(2),0);row.addView(btn(names[j],false,actions[j]),p);
-            }
-            add(item,row,10);add(body,item,12);
+        heading("CONFIGURATION","Configs","Import a link, scan a QR code, or add a subscription.");
+        LinearLayout tools=new LinearLayout(this);
+        Button order=btn(sortPing?"Sort: TCP ping":"Sort: Name",false,()->{sortPing=!sortPing;draw();});
+        Button ping=btn(measuring?"Testing…":"Ping all",false,this::pingAll);
+        ping.setEnabled(!measuring&&!profiles.isEmpty());
+        tools.addView(order,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams edge=new LinearLayout.LayoutParams(0,-2,1);edge.leftMargin=dp(8);tools.addView(ping,edge);
+        add(body,tools,13);
+        if(profiles.isEmpty()&&subscriptions.isEmpty())
+            add(body,text("No configs yet. Use + or Scan QR to add one.",16,MUTED,false),17);
+        for(Subscription sub:subscriptions){
+            List<Integer> members=members(sub.id);
+            LinearLayout box=card(),top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout copy=column();
+            add(copy,text(sub.name,18,WHITE,true),0);
+            add(copy,text(members.size()+" config"+(members.size()==1?"":"s")+(refreshing.contains(sub.id)?" · Refreshing…":""),13,MUTED,false),2);
+            top.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+            ImageButton refresh=iconButton(R.drawable.ic_refresh,"Refresh "+sub.name,()->fetchSubscription(sub),CARD,0,RED_TEXT);
+            refresh.setEnabled(!refreshing.contains(sub.id));top.addView(refresh,new LinearLayout.LayoutParams(dp(46),dp(46)));
+            ImageButton more=iconButton(R.drawable.ic_more,"Options for "+sub.name,()->subMenu(sub),CARD,0,MUTED);
+            top.addView(more,new LinearLayout.LayoutParams(dp(46),dp(46)));add(box,top,0);
+            add(box,btn(expanded.contains(sub.id)?"Hide configs":"Show configs",false,()->{
+                if(!expanded.add(sub.id))expanded.remove(sub.id);draw();
+            }),8);
+            if(expanded.contains(sub.id))for(int index:members)profileRow(box,index);
+            add(body,box,12);
         }
+        for(int index:members(""))profileRow(body,index);
+    }
+    private List<Integer> members(String group){
+        List<Integer> rows=new ArrayList<>();
+        for(int i=0;i<profiles.size();i++)if(group.equals(profiles.get(i).group))rows.add(i);
+        Comparator<Integer> byName=Comparator.comparing(i->profiles.get(i).name,String.CASE_INSENSITIVE_ORDER);
+        if(sortPing)rows.sort(Comparator.<Integer>comparingLong(i->{long p=latencies.getOrDefault(profiles.get(i),-1L);return p<0?Long.MAX_VALUE:p;}).thenComparing(byName));
+        else rows.sort(byName);
+        return rows;
+    }
+    private void profileRow(LinearLayout container,int index){
+        Profile v=profiles.get(index);LinearLayout item=card(), row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);LinearLayout label=column();
+        add(label,text(v.name+(index==selected?" · Selected":""),17,WHITE,true),0);
+        Long ping=latencies.get(v);
+        add(label,text(pretty(v.type)+" · "+v.host+":"+v.port+(ping==null?"":ping<0?" · Unreachable":" · "+ping+" ms"),13,MUTED,false),3);
+        label.setContentDescription("Select "+v.name);label.setFocusable(true);
+        label.setOnClickListener(x->save(new ArrayList<>(profiles),index));
+        row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        row.addView(iconButton(R.drawable.ic_more,"Options for "+v.name,()->profileMenu(index),CARD,0,MUTED),new LinearLayout.LayoutParams(dp(46),dp(46)));
+        add(item,row,0);add(container,item,9);
+    }
+    private void profileMenu(int index){
+        Profile p=profiles.get(index);
+        new AlertDialog.Builder(this).setTitle(p.name).setItems(
+            p.group.isEmpty()?new String[]{"Select","Test TCP latency","Share config","Edit","Remove"}:
+                new String[]{"Select","Test TCP latency","Share config"},(d,n)->{
+                    if(n==0)save(new ArrayList<>(profiles),index);
+                    if(n==1)latency(p);
+                    if(n==2)shareProfile(p);
+                    if(n==3)importForm(index,null);
+                    if(n==4)remove(index);
+                }).setNegativeButton("Cancel",null).show();
+    }
+    private void scanQr(){
+        if(busy()){msg("Disconnect before importing a profile.");return;}
+        startActivityForResult(new Intent(this,QrScanActivity.class),3);
+    }
+    private void shareProfile(Profile profile){
+        try{shareSecret(profile.shareLink(),"Config link");}
+        catch(Exception e){msg("This profile could not be exported.");}
+    }
+    private void shareSecret(String value,String label){
+        new AlertDialog.Builder(this).setTitle("Share private credentials?")
+            .setMessage("Anyone with this link or QR code may be able to use your server. Only share it with someone you trust.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,n)->new AlertDialog.Builder(this).setTitle(label)
+                .setItems(new String[]{"Copy link","Show QR code","Share link"},(x,which)->{
+                    if(which==0){
+                        ClipboardManager clipboard=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                        ClipData clip=ClipData.newPlainText(label,value);
+                        PersistableBundle extras=new PersistableBundle();extras.putBoolean("android.content.extra.IS_SENSITIVE",true);
+                        clip.getDescription().setExtras(extras);clipboard.setPrimaryClip(clip);msg("Link copied. Keep it private.");
+                    }else if(which==1)showQr(value);
+                    else startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,value),"Share private link"));
+                }).setNegativeButton("Cancel",null).show()).show();
+    }
+    private void showQr(String value){
+        try{
+            int size=420;com.google.zxing.common.BitMatrix m=new QRCodeWriter().encode(value,BarcodeFormat.QR_CODE,size,size);
+            Bitmap bitmap=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
+            int[] pixels=new int[size*size];
+            for(int y=0;y<size;y++)for(int x=0;x<size;x++)pixels[y*size+x]=m.get(x,y)?0xff000000:0xffffffff;
+            bitmap.setPixels(pixels,0,size,0,0,size,size);
+            ImageView image=new ImageView(this);image.setContentDescription("Private config QR code");image.setImageBitmap(bitmap);image.setAdjustViewBounds(true);
+            LinearLayout panel=form();add(panel,image,10);add(panel,text("This code contains private credentials.",14,MUTED,false),8);
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("QR code").setView(panel).setPositiveButton("Done",null).create();
+            if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            dialog.show();
+        }catch(Exception e){msg("This config is too large for a QR code. Copy the link instead.");}
+    }
+    private void pingAll(){
+        if(busy()||choosing){msg("Disconnect before measuring endpoint latency.");return;}
+        if(measuring||profiles.isEmpty())return;
+        measuring=true;draw();
+        List<Profile> snapshot=new ArrayList<>(profiles);
+        List<CompletableFuture<Void>> requests=new ArrayList<>();
+        Map<Profile,Long> values=new ConcurrentHashMap<>();
+        for(Profile profile:snapshot)if(tcp(profile))requests.add(CompletableFuture.runAsync(()->values.put(profile,reach(profile)),pings));
+        CompletableFuture.allOf(requests.toArray(new CompletableFuture<?>[0])).whenComplete((ok,error)->runOnUiThread(()->{
+            if(isDestroyed())return; measuring=false;latencies.clear();latencies.putAll(values);
+            if(tab==1)draw();msg("TCP endpoint reachability measured; UDP-only profiles skipped.");
+        }));
+    }
+    private void subscriptionForm(String scanned){
+        if(busy()){msg("Disconnect before changing a subscription.");return;}
+        if(subscriptions.size()>=Subscription.MAX_GROUPS){msg("The subscription limit is 12.");return;}
+        LinearLayout f=form();EditText name=field(f,"Subscription name",false),url=field(f,"HTTPS subscription URL",false);
+        if(scanned!=null){name.setText("Imported subscription");url.setText(scanned);}
+        add(f,text("Only open URLs you trust. Refresh requests the list from its provider; it never connects to a tunnel.",13,MUTED,false),8);
+        TextView error=text("",13,RED_TEXT,true);add(f,error,4);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Add subscription").setView(f)
+            .setPositiveButton("Fetch list",null).setNegativeButton("Cancel",null).create();
+        dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x->{
+            try{Subscription entry=Subscription.create(str(name),str(url));dialog.dismiss();fetchSubscription(entry);}
+            catch(Exception e){error.setText("Enter a name and a valid HTTPS subscription URL.");}
+        }));
+        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+    }
+    private void subMenu(Subscription sub){
+        new AlertDialog.Builder(this).setTitle(sub.name).setItems(new String[]{"Refresh","Share subscription link","Remove subscription"},(d,n)->{
+            if(n==0)fetchSubscription(sub);
+            if(n==1)shareSecret(sub.url,"Subscription link");
+            if(n==2&&!busy()&&!refreshing.contains(sub.id))new AlertDialog.Builder(this).setTitle("Remove this subscription?")
+                .setMessage("This also removes its imported configs. Other configs stay on this device.").setNegativeButton("Cancel",null)
+                .setPositiveButton("Remove",(a,b)->{
+                    List<Subscription> next=new ArrayList<>(subscriptions);next.remove(sub);
+                    List<Profile> remaining=new ArrayList<>(profiles);remaining.removeIf(v->sub.id.equals(v.group));
+                    saveSubscription(remaining,next,null);
+                }).show();
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void fetchSubscription(Subscription sub){
+        if(busy()||choosing){msg("Disconnect before refreshing a subscription.");return;}
+        if(!refreshing.add(sub.id))return;
+        boolean existing=subscriptions.contains(sub);
+        tab=1;draw();msg("Fetching subscription…");
+        worker.execute(()->{
+            try{
+                List<Profile> rows=sub.fetch();Subscription updated=sub.refreshed();
+                runOnUiThread(()->{
+                    if(isDestroyed())return;refreshing.remove(sub.id);
+                    if(busy()||choosing||existing&&!subscriptions.contains(sub)){if(tab==1)draw();return;}
+                    if(!existing&&subscriptions.size()>=Subscription.MAX_GROUPS){msg("The subscription limit is 12.");return;}
+                    List<Profile> next=new ArrayList<>(profiles);next.removeIf(v->sub.id.equals(v.group));
+                    if(next.size()+rows.size()>Subscription.MAX_PROFILES){msg("The device profile limit is 96.");if(tab==1)draw();return;}
+                    next.addAll(rows);List<Subscription> subs=new ArrayList<>(subscriptions);
+                    if(existing)subs.set(subs.indexOf(sub),updated);else subs.add(updated);
+                    saveSubscription(next,subs,sub.id);
+                });
+            }catch(Exception e){runOnUiThread(()->{
+                if(isDestroyed())return;refreshing.remove(sub.id);if(tab==1)draw();
+                msg("Could not import a supported HTTPS subscription. Existing configs were kept.");
+            });}
+        });
+    }
+    private void saveSubscription(List<Profile> next,List<Subscription> subs,String open){
+        Profile active=profiles.isEmpty()?null:profiles.get(selected);
+        int target=0;
+        if(active!=null)for(int i=0;i<next.size();i++){
+            Profile row=next.get(i);
+            if(row==active||row.group.equals(active.group)&&row.node.toString().equals(active.node.toString())){target=i;break;}
+        }
+        try{
+            store.save(next,target,subs);profiles=next;subscriptions=subs;selected=target;
+            if(open!=null)expanded.add(open);if(tab==1)draw();
+        }catch(Exception e){msg("Could not save subscription changes. Existing configs were kept.");}
     }
     private void settings(){
         heading("PREFERENCES","Settings","No account. Profiles stay on this device.");
@@ -181,12 +352,14 @@ public final class MainActivity extends Activity {
     private void addChoice(){
         if(busy()){msg("Disconnect before changing a profile.");return;}
         new AlertDialog.Builder(this).setTitle("Add a profile").setItems(
-            new String[]{"Paste link or JSON","Open configuration file","Enter server details"},
+            new String[]{"Paste link or JSON","Open configuration file","Enter server details","Scan QR code","Add HTTPS subscription"},
             (d,n)->{
                 if(n==0)importForm(-1,null);
                 if(n==1)startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),2);
                 if(n==2)new AlertDialog.Builder(this).setTitle("Protocol").setItems(new String[]{"VLESS","VMess","Trojan","SSH"},
                     (e,k)->manual(new String[]{"vless","vmess","trojan","ssh"}[k])).show();
+                if(n==3)scanQr();
+                if(n==4)subscriptionForm(null);
             }).setNegativeButton("Cancel",null).show();
     }
     private static String pretty(String t){
@@ -210,7 +383,7 @@ public final class MainActivity extends Activity {
             try{
                 if(busy()){error.setText("Disconnect before changing a profile.");return;}
                 Profile p=factory.get();List<Profile> next=new ArrayList<>(profiles);
-                if(index<0){if(next.size()>=24)throw new IllegalArgumentException("The profile limit is 24.");next.add(p);}
+                if(index<0){if(next.size()>=Subscription.MAX_PROFILES)throw new IllegalArgumentException("The device profile limit is 96.");next.add(p);}
                 else next.set(index,p);
                 store.save(next,index<0?next.size()-1:selected);
                 profiles=next;if(index<0)selected=next.size()-1;d.dismiss();tab=1;draw();
@@ -222,8 +395,8 @@ public final class MainActivity extends Activity {
         if(busy()){msg("Disconnect before editing a profile.");return;}
         LinearLayout f=form();EditText name=field(f,"Profile name",false),data=field(f,"Share link, JSON or inline OpenVPN profile",true);
         if(i>=0){name.setText(profiles.get(i).name);data.setText(profiles.get(i).node.toString());}
-        else if(raw!=null){name.setText("Imported profile");data.setText(raw);}
-        formDialog(i<0?"Add profile":"Edit profile",f,()->Profile.parse(str(name),str(data)),i);
+        else if(raw!=null){data.setText(raw);}
+        formDialog(i<0?"Add profile":"Edit profile",f,()->Profile.importConfig(str(name),str(data)),i);
     }
     private static String str(EditText e){return e.getText().toString();}
     private void manual(String type){
@@ -311,6 +484,14 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==1){if(result==RESULT_OK)choose();else msg("Android permission wasn’t granted.");}
+        if(request==3&&result==RESULT_OK&&data!=null){
+            String value=data.getStringExtra("value");
+            if(value!=null){
+                value=value.trim();
+                if(value.startsWith("https://"))subscriptionForm(value);
+                else importForm(-1,value);
+            }
+        }
         if(request==2&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             try(InputStream in=getContentResolver().openInputStream(data.getData())){importForm(-1,read(in));}
             catch(Exception e){msg("Pick a text profile under 512 KB.");}

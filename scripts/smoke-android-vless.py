@@ -235,6 +235,16 @@ def smoke(args):
             device.tap("Disconnect", package=APP, description=True)
             device.text("Not connected")
             device.probe(port, marker, False)
+            # Exercise the actual named config and privacy interstitial, without
+            # exporting a share URI or keeping a screenshot of the credential.
+            device.tap("Configs", package=APP)
+            device.tap("Options for CI-VLESS", package=APP, description=True)
+            device.tap("Share config", package=APP)
+            device.text("Share private credentials?")
+            device.tap("Continue", package=APP)
+            device.tap("Show QR code", package=APP)
+            device.wait("Private QR is rendered", lambda n: n.get("content-desc") == "Private config QR code")
+            device.tap("Done", package=APP)
         device.command("uninstall", PROBE, timeout=20)
     print("PASS real Android UI + VpnService: no marker before, exact marker through VLESS, no marker after")
 
