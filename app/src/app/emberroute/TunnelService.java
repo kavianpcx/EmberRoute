@@ -137,6 +137,12 @@ public final class TunnelService extends VpnService {
             if(!j.isUp()||j.isLoopback())continue;
             io.nekohasekai.libbox.NetworkInterface out=new io.nekohasekai.libbox.NetworkInterface();
             out.setName(j.getName());out.setIndex(j.getIndex());out.setMTU(j.getMTU());
+            // libbox drops interfaces without IFF_UP when choosing an Android
+            // outbound network. j.isUp() above has already checked this.
+            int flags=android.system.OsConstants.IFF_UP | android.system.OsConstants.IFF_RUNNING;
+            if(j.isPointToPoint())flags|=android.system.OsConstants.IFF_POINTOPOINT;
+            if(j.supportsMulticast())flags|=android.system.OsConstants.IFF_MULTICAST;
+            out.setFlags(flags);
             ArrayList<String> addr=new ArrayList<>();
             for(InterfaceAddress ip:j.getInterfaceAddresses()) addr.add(ip.getAddress().getHostAddress().split("%")[0]+"/"+ip.getNetworkPrefixLength());
             out.setAddresses(strings(addr));out.setDNSServer(strings(new ArrayList<>()));out.setGateway(strings(new ArrayList<>()));
