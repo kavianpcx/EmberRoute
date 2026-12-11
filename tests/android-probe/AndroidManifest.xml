@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.emberroute.qaprobe" android:versionCode="1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="30"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:allowBackup="false" android:label="EmberRoute CI probe"/>
+    <instrumentation android:name=".HttpProbe" android:targetPackage="app.emberroute.qaprobe"
+        android:label="Bounded isolated HTTP probe"/>
+</manifest>

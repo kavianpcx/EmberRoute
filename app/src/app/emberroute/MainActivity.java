@@ -19,14 +19,14 @@ import java.util.concurrent.*;
 import org.json.*;
 
 public final class MainActivity extends Activity {
-    private static final int BLACK=0xff150d12, CARD=0xff281923, EDGE=0xff4b303e,
-        WHITE=0xfffff1ed, MUTED=0xffd0adb9, RED=0xffff666d;
+    private static final int BLACK=0xff0a0a0a, CARD=0xff161616, EDGE=0xff343434,
+        WHITE=0xfff7f7f7, MUTED=0xffb5b5b5, RED=0xffe50914, RED_TEXT=0xfffc4c52;
     private static final String VERSION="v0.1.0-alpha.1", RELEASES="https://github.com/kavianpcx/EmberRoute/releases";
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private ProfileStore store;
     private List<Profile> profiles=new ArrayList<>();
     private boolean readable=true, choosing;
-    private int tab, selected, pending;
+    private int tab, selected, pending, chooseGeneration;
     private LinearLayout body;
     private final BroadcastReceiver changes=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){if(tab==0)draw();}
@@ -55,7 +55,7 @@ public final class MainActivity extends Activity {
         if(bold)t.setTypeface(Typeface.create("sans-serif-medium",0));return t;
     }
     private Button btn(String text,boolean red,Runnable f){
-        Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(15);b.setTextColor(red?BLACK:WHITE);b.setMinHeight(dp(50));
+        Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(15);b.setTextColor(WHITE);b.setMinHeight(dp(50));
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),shape(red?RED:CARD,red?0:EDGE,16),null));
         b.setOnClickListener(v->f.run());return b;
     }
@@ -63,13 +63,24 @@ public final class MainActivity extends Activity {
         LinearLayout root=column();root.setBackgroundColor(BLACK);root.setPadding(dp(18),dp(10),dp(18),dp(12));root.setFitsSystemWindows(true);setContentView(root);
         LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.ember);top.addView(mark,new LinearLayout.LayoutParams(dp(42),dp(42)));
-        top.addView(text("EmberRoute",23,WHITE,true));add(root,top,0);
+        LinearLayout word=column();
+        add(word,text("EmberRoute",22,WHITE,true),0);
+        TextView caption=text("PERSONAL TUNNEL",10,MUTED,true);caption.setLetterSpacing(.15f);add(word,caption,1);
+        top.addView(word,new LinearLayout.LayoutParams(0,-2,1));
+        ImageButton plus=iconButton(R.drawable.ic_add,"Add a profile",this::addChoice, CARD, EDGE, WHITE);
+        top.addView(plus,new LinearLayout.LayoutParams(dp(48),dp(48)));add(root,top,0);
         ScrollView scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));body=column();
         body.setPadding(0,0,0,dp(22));scroll.addView(body);
         LinearLayout nav=new LinearLayout(this);nav.setBackground(shape(CARD,EDGE,20));
-        String[] items={"Connect","Profiles","Settings"};
+        String[] items={"Home","Configs","Settings"};
+        int[] icons={R.drawable.ic_home,R.drawable.ic_config,R.drawable.ic_settings};
         for(int i=0;i<items.length;i++){
-            int next=i;Button b=btn(items[i],tab==i,()->{tab=next;draw();});b.setSelected(tab==i);
+            int next=i;Button b=btn(items[i],false,()->{tab=next;draw();});b.setSelected(tab==i);
+            b.setTextSize(13);b.setPadding(dp(4),dp(6),dp(4),dp(5));
+            b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24ffffff),shape(tab==i?0xff2a1112:CARD,0,14),null));
+            android.graphics.drawable.Drawable icon=getDrawable(icons[i]).mutate();
+            icon.setTint(tab==i?RED_TEXT:MUTED);icon.setBounds(0,0,dp(22),dp(22));
+            b.setCompoundDrawables(null,icon,null,null);b.setCompoundDrawablePadding(dp(3));
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(4),dp(4),dp(4),dp(4));nav.addView(b,p);
         }
         add(root,nav,6);
@@ -81,32 +92,70 @@ public final class MainActivity extends Activity {
         add(body,text(title,35,WHITE,true),6);add(body,text(desc,16,MUTED,false),5);
     }
     private boolean busy(){return "ready".equals(TunnelService.state)||"connecting".equals(TunnelService.state);}
+    private ImageButton iconButton(int resource,String desc,Runnable action,int bg,int outline,int color){
+        ImageButton b=new ImageButton(this);
+        b.setImageResource(resource);b.setImageTintList(ColorStateList.valueOf(color));
+        b.setScaleType(ImageView.ScaleType.CENTER_INSIDE);b.setPadding(dp(11),dp(11),dp(11),dp(11));
+        b.setContentDescription(desc);b.setTooltipText(desc);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30ffffff),shape(bg,outline,16),null));
+        b.setOnClickListener(v->action.run());return b;
+    }
+    private void centered(LinearLayout in,View v,int width,int height,int top,int bottom){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(width<0?width:dp(width),height<0?height:dp(height));
+        p.gravity=Gravity.CENTER_HORIZONTAL;p.setMargins(0,dp(top),0,dp(bottom));in.addView(v,p);
+    }
     private void home(){
         String s=TunnelService.state;
-        String title=s.equals("ready")?"Tunnel ready":s.equals("connecting")?"Connecting…":s.equals("error")?"Could not start":"Not connected";
-        String desc=s.equals("ready")?"Android is routing through the tunnel. This does not confirm the remote server is reachable.":
-            s.equals("error")?"Check your configuration and try again.":"Choose a profile. Connect when you’re ready.";
-        heading("CONNECTION",title,desc);
-        Button action=btn(busy()?"Disconnect":profiles.isEmpty()?"Add a profile":"Connect",true,()->{
+        boolean connecting=s.equals("connecting")||choosing, ready=s.equals("ready");
+        String title=ready?"Tunnel ready":connecting?"Connecting…":s.equals("error")?"Could not start":"Not connected";
+        String desc=ready?"Android has opened the tunnel.":connecting?"Setting up the selected connection.":s.equals("error")?"Check your configuration and try again.":"Choose a config, then tap the power button.";
+        TextView kicker=text("CONNECTION",11,MUTED,true);kicker.setLetterSpacing(.2f);kicker.setGravity(Gravity.CENTER);
+        centered(body,kicker,-1,-2,30,0);
+        FrameLayout ring=new FrameLayout(this);
+        ring.setBackground(circle(0xff171717,connecting||ready?RED:0xff4a4a4a,2));
+        String action=connecting?"Cancel connection":ready?"Disconnect":profiles.isEmpty()?"Add a profile":"Connect";
+        ImageButton power=iconButton(R.drawable.ic_power,action,()->{
+            if(choosing){choosing=false;chooseGeneration++;draw();return;}
             if(busy()){startService(new Intent(this,TunnelService.class).setAction(TunnelService.STOP));return;}
-            if(profiles.isEmpty()){tab=1;draw();addChoice();return;}
+            if(profiles.isEmpty()){addChoice();return;}
             connect();
-        });
-        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x36ffffff),shape(RED,0,100),null));
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(146),dp(146));p.gravity=Gravity.CENTER_HORIZONTAL;p.setMargins(0,dp(25),0,dp(23));body.addView(action,p);
-        if(!profiles.isEmpty()){
-            Profile profile=profiles.get(selected);LinearLayout card=card();
-            add(card,text("SELECTED PROFILE",11,RED,true),0);add(card,text(profile.name,20,WHITE,true),4);
-            add(card,text(pretty(profile.type)+" · "+profile.host+":"+profile.port,14,MUTED,false),3);
-            add(card,btn("Test TCP latency",false,()->latency(profile)),12);add(body,card,0);
+        },0xff111111,0,ready||connecting?WHITE:RED_TEXT);
+        power.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30ffffff),circle(ready?RED:0xff111111,0,0),null));
+        power.setPadding(dp(29),dp(29),dp(29),dp(29));
+        FrameLayout.LayoutParams button=new FrameLayout.LayoutParams(dp(113),dp(113),Gravity.CENTER);ring.addView(power,button);
+        if(connecting){
+            ProgressBar spin=new ProgressBar(this,null,android.R.attr.progressBarStyleLarge);
+            spin.setIndeterminate(true);spin.setIndeterminateTintList(ColorStateList.valueOf(RED_TEXT));
+            spin.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            ring.addView(spin,new FrameLayout.LayoutParams(dp(144),dp(144),Gravity.CENTER));
         }
+        centered(body,ring,165,165,17,17);
+        LinearLayout state=card();
+        TextView status=text(title,28,WHITE,true);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(state,status,0);add(state,text(desc,14,MUTED,false),3);
+        add(body,state,0);
+        LinearLayout card=card();
+        TextView tag=text("ACTIVE CONFIG",11,RED_TEXT,true);tag.setLetterSpacing(.14f);add(card,tag,0);
+        if(!profiles.isEmpty()){
+            Profile profile=profiles.get(selected);
+            add(card,text(profile.name,20,WHITE,true),4);
+            add(card,text(pretty(profile.type)+" · "+profile.host+":"+profile.port,14,MUTED,false),3);
+            add(card,btn("Test TCP latency",false,()->latency(profile)),12);
+        }else{
+            add(card,text("No config selected",17,WHITE,true),5);
+            add(card,text("Use the + at the top to add a config.",14,MUTED,false),4);
+        }
+        add(body,card,11);
+    }
+    private GradientDrawable circle(int color,int border,int stroke){
+        GradientDrawable g=new GradientDrawable();g.setShape(GradientDrawable.OVAL);g.setColor(color);
+        if(stroke!=0)g.setStroke(dp(stroke),border);return g;
     }
     private LinearLayout card(){
         LinearLayout item=column();item.setPadding(dp(15),dp(12),dp(15),dp(15));item.setBackground(shape(CARD,EDGE,18));return item;
     }
     private void list(){
-        heading("CONFIGURATION","Profiles","Bring your own server or configuration.");
-        add(body,btn("+ Add a profile",true,this::addChoice),17);
+        heading("CONFIGURATION","Configs","Add or edit your own profiles. Use the + at the top to get started.");
         if(profiles.isEmpty())add(body,text("No profiles yet. Paste a link, open a JSON file, or enter server details.",16,MUTED,false),17);
         for(int i=0;i<profiles.size();i++){
             int index=i;Profile v=profiles.get(i);LinearLayout item=card();
@@ -210,13 +259,13 @@ public final class MainActivity extends Activity {
         if(pending<0||pending>=profiles.size())return;
         int p=pending;
         if(!store.smart()||!tcp(profiles.get(p))){launch(p);return;}
-        choosing=true;msg("Checking reachable profiles…");List<Profile> snapshot=new ArrayList<>(profiles);
+        choosing=true;int generation=++chooseGeneration;draw();List<Profile> snapshot=new ArrayList<>(profiles);
         worker.execute(()->{
             int found=p;
             if(reach(snapshot.get(p))<0)for(int i=0;i<snapshot.size();i++)if(i!=p&&tcp(snapshot.get(i))&&reach(snapshot.get(i))>=0){found=i;break;}
             Profile candidate=snapshot.get(found);boolean replacement=found!=p;
             runOnUiThread(()->{
-                choosing=false;if(isDestroyed()||busy()||!profiles.contains(candidate))return;
+                if(generation!=chooseGeneration||isDestroyed())return;choosing=false;if(busy()||!profiles.contains(candidate))return;draw();
                 if(replacement)new AlertDialog.Builder(this).setTitle("Use a reachable profile?").setMessage("The selected TCP endpoint did not respond. Try "+candidate.name+"?")
                     .setNegativeButton("Cancel",null).setPositiveButton("Connect",(a,b)->{
                         int index=profiles.indexOf(candidate);if(index>=0&&!busy()){save(new ArrayList<>(profiles),index);launch(index);}
