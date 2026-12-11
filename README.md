@@ -2,6 +2,10 @@
 
 A free, **open-source** Android client for your own server profiles. One button to connect. No account or bundled servers.
 
+## Screenshot
+
+<img src="docs/emberroute-home.png" width="300" alt="EmberRoute Android app: disconnected home screen with one red button and Connect, Profiles, and Settings tabs">
+
 1. Open **Profiles → Add a profile** to paste a link, import a file, or enter server details.
 2. Tap **Connect** and approve Android’s system prompt.
 3. Use **Test TCP latency** while disconnected to check whether the server’s port responds.
