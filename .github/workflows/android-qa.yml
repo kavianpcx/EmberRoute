@@ -106,7 +106,7 @@ jobs:
           adb -s emulator-5574 exec-out screencap -p > build/qa/emberroute-home.png
           # TEST-NET-1 can only reach the controlled marker through the local fixture.
           sudo ip route add blackhole 192.0.2.55/32
-          trap 'sudo ip route del blackhole 192.0.2.55/32 || true; kill "$emu" 2>/dev/null || true' EXIT
+          trap 'adb -s emulator-5574 logcat -d -t 1500 > build/qa/android-logcat.txt 2>&1 || true; sudo ip route del blackhole 192.0.2.55/32 || true; kill "$emu" 2>/dev/null || true' EXIT
           python3 scripts/smoke-android-vless.py --serial emulator-5574 --output build/qa
       - uses: actions/upload-artifact@v4
         if: always()
