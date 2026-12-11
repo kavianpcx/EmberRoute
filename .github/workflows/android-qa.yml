@@ -60,12 +60,36 @@ jobs:
           set -euo pipefail
           mkdir -p build/qa
           sudo chmod a+rw /dev/kvm
-          echo no | avdmanager create avd --force -n Ember30 -k 'system-images;android-30;default;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd Ember30 -no-window -no-audio -no-snapshot -no-metrics -gpu swiftshader_indirect -port 5574 > build/qa/emulator.log 2>&1 &
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/ember-avd"
+          mkdir -p "$ANDROID_AVD_HOME/Ember30.avd"
+          test -f "$ANDROID_HOME/system-images/android-30/default/x86_64/system.img"
+          cat > "$ANDROID_AVD_HOME/Ember30.ini" <<EOF
+          avd.ini.encoding=UTF-8
+          path=$ANDROID_AVD_HOME/Ember30.avd
+          path.rel=Ember30.avd
+          target=android-30
+          EOF
+          cat > "$ANDROID_AVD_HOME/Ember30.avd/config.ini" <<'EOF'
+          AvdId=Ember30
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2048
+          hw.lcd.height=800
+          hw.lcd.width=400
+          hw.lcd.density=160
+          hw.keyboard=yes
+          image.sysdir.1=system-images/android-30/default/x86_64/
+          tag.display=Default
+          tag.id=default
+          showDeviceFrame=no
+          EOF
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx Ember30
+          "$ANDROID_HOME/emulator/emulator" -avd Ember30 -no-window -no-audio -no-snapshot -no-metrics -no-boot-anim -gpu guest -feature -Vulkan -port 5574 > build/qa/emulator.log 2>&1 &
           emu=$!
           trap 'kill "$emu" 2>/dev/null || true' EXIT
           for n in $(seq 1 80); do
-            kill -0 "$emu"
+            kill -0 "$emu" || { tail -60 build/qa/emulator.log; exit 1; }
             if [[ $(adb -s emulator-5574 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then break; fi
             sleep 3
           done
