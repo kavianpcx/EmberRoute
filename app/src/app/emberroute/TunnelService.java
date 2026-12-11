@@ -71,6 +71,10 @@ public final class TunnelService extends VpnService {
                         return null;
                     case "openTun": return open((TunOptions)v[0]);
                     case "getInterfaces": return interfaces();
+                    case "findConnectionOwner":
+                        // libbox requires an error if no owner can be returned. A successful
+                        // null result is dereferenced by its Android platform wrapper.
+                        throw new IllegalStateException("Connection owner lookup is not supported.");
                     case "startDefaultInterfaceMonitor": startMonitor((InterfaceUpdateListener)v[0]);return null;
                     case "closeDefaultInterfaceMonitor": stopMonitor();return null;
                     case "tailscaleHostname": return "emberroute";

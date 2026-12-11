@@ -1,7 +1,7 @@
 name: Android preview QA
 on:
   push:
-    branches: [main]
+    branches: [main, 'qa/android-*']
     paths: ['app/**', 'scripts/**', 'tests/**', '.github/workflows/android-qa.yml']
   workflow_dispatch:
 permissions:
