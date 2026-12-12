@@ -23,3 +23,12 @@ HTTP fallback for the native shell.
 
 No OS peer attestation, UAC provisioning, real tunnel, or installer integration
 is provided by this package. The release gate remains closed.
+
+Windows preflight helpers now exist, but there is still no RPC listener or
+install trust implementation. The OS pipe factory uses the local-only pipe
+namespace, a random-entry shape, protected owner/System ACL, and first-instance
+and reject-remote flags. Endpoint checks compare the actual pipe PID with a
+live retained process handle, match Windows token user and nonzero session, and
+require an installer-owned image verifier. Unconfigured verification is refused.
+Cross-compiled tests create one temporary unconnected handle (no privileges or
+route writes) to check namespace exclusivity.
