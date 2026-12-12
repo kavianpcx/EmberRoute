@@ -1,4 +1,32 @@
-# EmberRoute Desktop — development preview
+# EmberRoute Desktop
+
+## Windows VPN candidate: Wintun
+
+This branch implements real Windows IPv4/IPv6 TUN routing, not an app-by-app SOCKS proxy.
+It is still a candidate until full native routing, DNS, disconnection, and recovery are verified
+on an isolated Windows machine. A successful build or a ready adapter does not prove
+that a provider profile can carry traffic.
+
+- Build with Go 1.27.4 and the pinned module checksums:
+  `go build -buildvcs=false -trimpath -tags with_gvisor,with_openvpn,with_utls,with_purego -o EmberRoute.exe .`
+- Windows defaults to this mode with no `-engine-archive`. The reviewed sing-box/Wintun
+  code is compiled in. No driver download or command shell is triggered by Connect.
+- Download and launch only a trusted build. Start as a normal user; the app shows
+  whether it needs administrator rights. For VPN routing, explicitly reopen as
+  Administrator and then separately confirm the system-wide routing change.
+  EmberRoute does not auto-elevate. The local development shell requires an origin,
+  random session token, and explicit user confirmation for Connect.
+- Disconnect in the app before closing. Disconnection cancels the core, waits for
+  its close method and checks adapter removal; a timeout is not shown as successful
+  disconnection. There is no always-on or kill-switch guarantee. A forced process
+  kill or lack of elevation is not the tested normal teardown path.
+- The tunnel config stays in memory, disables profile logging, uses only the chosen
+  profile as outbound, and routes default DNS via that outbound. If supplied a
+  server hostname, it needs normal host DNS to initially resolve it; use a numeric
+  endpoint and correct protocol verification name when your provider supports it.
+  No claim is made about IPv4, IPv6 or DNS leakage until isolated native tests pass.
+
+## SOCKS development preview (non-Windows or explicit `-engine-archive` on Windows)
 
 Start/stop a real sing-box-managed **local SOCKS5 proxy**. This is not a system-wide VPN, installer, or published Windows/macOS application. Apps must be configured individually. No elevation, operating-system proxy changes, or bundled servers. Closing/crashing the launcher forcibly may leave a running child; use **Stop** before closing. No profile is saved by the UI. A restricted temporary file stores the running configuration until stop, exit, or a startup error. If the launcher is killed abruptly, remove its `emberroute-profile-*` temporary directory after the correct child has stopped.
 

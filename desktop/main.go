@@ -145,7 +145,14 @@ func socksReady(addr, pass string) bool {
 	_, e = io.ReadFull(c, response[:])
 	return e == nil && response == [2]byte{1, 0}
 }
-func serve(s *supervisor) error {
+
+type desktopSession interface {
+	state() object
+	start(string) (object, error)
+	stop()
+}
+
+func serve(s desktopSession) error {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -185,6 +192,10 @@ func serve(s *supervisor) error {
 		var out object
 		switch r.URL.Path {
 		case "/start":
+			if _, tunnel := s.state()["mode"]; tunnel && r.Header.Get("X-Ember-Tunnel-Consent") != "confirmed" {
+				http.Error(w, "explicit Windows routing consent is required", http.StatusForbidden)
+				return
+			}
 			r.Body = http.MaxBytesReader(w, r.Body, 512<<10)
 			buf, e := io.ReadAll(r.Body)
 			if e != nil {
@@ -193,7 +204,10 @@ func serve(s *supervisor) error {
 			}
 			out, e = s.start(string(buf))
 			if e != nil {
-				out = object{"error": e.Error()}
+				if out == nil {
+					out = object{}
+				}
+				out["error"] = e.Error()
 			}
 		case "/import":
 			r.Body = http.MaxBytesReader(w, r.Body, configLimit)
@@ -229,7 +243,10 @@ func serve(s *supervisor) error {
 			out = s.state()
 		case "/stop":
 			s.stop()
-			out = object{"state": "Stopped"}
+			out = s.state()
+			if _, tunnel := out["mode"]; !tunnel {
+				out = object{"state": "Stopped"}
+			}
 		default:
 			http.NotFound(w, r)
 			return
@@ -240,24 +257,44 @@ func serve(s *supervisor) error {
 	server := &http.Server{Handler: h, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 15 * time.Second}
 	sig, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-sig.Done()
-		s.stop()
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		_ = server.Shutdown(ctx)
+		s.stop()
 	}()
 	fmt.Println("Open in your browser:", origin+"/#"+token)
 	err = server.Serve(l)
 	if err == http.ErrServerClosed {
+		<-stopped // Do not exit the process before Wintun and routes have been closed.
 		return nil
 	}
+	stop()
+	<-stopped
 	return err
 }
 func main() {
 	a, ok := engineAsset(runtime.GOOS, runtime.GOARCH)
 	archive := flag.String("engine-archive", "", "path to official "+a.name)
+	tunnel := flag.Bool("tunnel", false, "use native Windows Wintun routing (requires explicit administrator approval)")
 	flag.Parse()
+	if *tunnel || (runtime.GOOS == "windows" && strings.TrimSpace(*archive) == "") {
+		s := newPlatformTunnel()
+		if s == nil {
+			fmt.Fprintln(os.Stderr, "Native EmberRoute VPN mode is not supported on this platform.")
+			os.Exit(2)
+		}
+		if err := serve(s); err != nil {
+			s.stop()
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		s.stop()
+		return
+	}
 	if !ok || strings.TrimSpace(*archive) == "" {
 		fmt.Fprintln(os.Stderr, "Use -engine-archive", a.name, "downloaded from https://github.com/SagerNet/sing-box/releases/tag/v"+version)
 		os.Exit(2)

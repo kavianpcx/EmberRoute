@@ -3,3 +3,10 @@ The independent Android client uses sing-box by SagerNet/nekohasekai, GPL-3.0-or
 Pinned source: https://github.com/SagerNet/sing-box/tree/45705f2fd5aaece9b64ee55802b5ec04e658c6a0
 Android bindings are generated with https://github.com/SagerNet/gomobile/tree/v0.1.13.
 This is not the upstream SFA application and is not affiliated with it.
+
+The Windows tunnel includes SagerNet/nekohasekai sing-box v1.14.9 (GPL-3.0-or-later).
+Corresponding upstream source: https://github.com/SagerNet/sing-box/tree/45705f2fd5aaece9b64ee55802b5ec04e658c6a0
+The pinned sing-tun dependency embeds the Wintun driver from its own source dependency.
+See https://github.com/SagerNet/sing-tun and upstream dependency notices.
+Wintun 0.14.1 embedded DLLs match the signed upstream release archive by exact bytes.
+License: desktop/notices/Wintun-0.14.1-LICENSE.txt.

@@ -1,0 +1,46 @@
+name: Windows VPN bounded native QA
+on:
+  push:
+    branches: ["qa/windows-tunnel-*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bounded:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Test pinned core construction and elevation refusal without starting routing
+        run: go test -mod=readonly -v -tags "with_gvisor,with_openvpn,with_utls,with_purego" ./...
+      - name: Verify pinned Wintun bytes and build exact preview
+        shell: pwsh
+        run: |
+          $mod = go list -mod=readonly -m -f '{{.Dir}}' github.com/sagernet/sing-tun
+          $actual = (Get-FileHash (Join-Path $mod "internal/wintun/amd64/wintun.dll")).Hash.ToLowerInvariant()
+          if ($actual -ne "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce") { throw "Unexpected pinned Wintun checksum" }
+          New-Item -ItemType Directory -Force qa | Out-Null
+          $env:CGO_ENABLED = 0
+          go build -mod=readonly -trimpath -tags "with_gvisor,with_openvpn,with_utls,with_purego" -o qa/EmberRoute.exe .
+          if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
+          Copy-Item ../LICENSE, ../NOTICE, notices/Wintun-0.14.1-LICENSE.txt qa/
+          $hash = (Get-FileHash qa/EmberRoute.exe).Hash.ToLowerInvariant()
+          "$hash  EmberRoute.exe" | Set-Content qa/SHA256SUMS -Encoding ascii
+      - name: Check exact executable refuses missing consent and cross-origin calls
+        shell: pwsh
+        run: python windows_consent_qa.py qa/EmberRoute.exe
+      - name: Create and close a test-only Wintun adapter without default routes or DNS
+        shell: pwsh
+        run: go test -mod=readonly -v -tags "with_gvisor,with_openvpn,with_utls,with_purego,ember_wintun_smoke" -run "^TestWindowsIsolatedWintunAdapter$" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emberroute-windows-bounded-test
+          path: desktop/qa/
+          if-no-files-found: error
