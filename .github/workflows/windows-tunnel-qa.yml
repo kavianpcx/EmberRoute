@@ -20,6 +20,10 @@ jobs:
           cache-dependency-path: desktop/go.sum
       - name: Test pinned core construction and elevation refusal without starting routing
         run: go test -mod=readonly -v -tags "with_gvisor,with_openvpn,with_utls,with_purego" ./...
+      - name: Compare signer extraction with native Windows verification
+        if: github.ref_name == 'qa/windows-tunnel-authenticode-proof'
+        shell: pwsh
+        run: ./brokerproto/native_microsoft_signer_qa.ps1
       - name: Verify pinned Wintun bytes and build exact preview
         shell: pwsh
         run: |
