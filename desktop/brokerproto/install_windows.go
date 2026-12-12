@@ -146,19 +146,24 @@ func verifyInstallerTrust(handle windows.Handle, path string, publishPin [32]byt
 	if err != nil || leaf == nil || publishPin == [32]byte{} {
 		return errInstallerIdentity
 	}
+	const signatureFlags = 3 // WSS_VERIFY_SPECIFIC | WSS_GET_SECONDARY_SIG_COUNT
+	settings := windows.WinTrustSignatureSettings{
+		Size:  uint32(unsafe.Sizeof(windows.WinTrustSignatureSettings{})),
+		Index: 0, Flags: signatureFlags, SecondarySigs: ^uint32(0), VerifiedSigIndex: ^uint32(0),
+	}
 	fi := windows.WinTrustFileInfo{Size: uint32(unsafe.Sizeof(windows.WinTrustFileInfo{})), FilePath: p, File: handle}
 	trust := windows.WinTrustData{
 		Size: uint32(unsafe.Sizeof(windows.WinTrustData{})), UIChoice: windows.WTD_UI_NONE,
 		RevocationChecks: windows.WTD_REVOKE_WHOLECHAIN, UnionChoice: windows.WTD_CHOICE_FILE,
 		StateAction: windows.WTD_STATEACTION_VERIFY, ProvFlags: windows.WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT | windows.WTD_CACHE_ONLY_URL_RETRIEVAL,
-		FileOrCatalogOrBlobOrSgnrOrCert: unsafe.Pointer(&fi),
+		FileOrCatalogOrBlobOrSgnrOrCert: unsafe.Pointer(&fi), SignatureSettings: &settings,
 	}
 	err = windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, &trust)
 	defer func() {
 		trust.StateAction = windows.WTD_STATEACTION_CLOSE
 		_ = windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, &trust)
 	}()
-	if err != nil || trust.StateData == 0 {
+	if err != nil || trust.StateData == 0 || !onlyPrimarySignature(settings) {
 		return ErrPeer
 	}
 	der, err := leaf(trust.StateData)
@@ -171,4 +176,8 @@ func verifyInstallerTrust(handle windows.Handle, path string, publishPin [32]byt
 func matchesPublisher(pin [32]byte, der []byte) bool {
 	hash := sha256.Sum256(der)
 	return len(der) > 0 && pin != [32]byte{} && subtle.ConstantTimeCompare(pin[:], hash[:]) == 1
+}
+
+func onlyPrimarySignature(settings windows.WinTrustSignatureSettings) bool {
+	return settings.SecondarySigs == 0 && settings.VerifiedSigIndex == 0
 }
