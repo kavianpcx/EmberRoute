@@ -16,6 +16,17 @@ function Until([scriptblock]$Predicate,[string]$Failure) {
         } catch [System.Windows.Automation.ElementNotAvailableException] { }
         Start-Sleep -Milliseconds 250
     }
+    if ($script:window) {
+        try {
+            $items = $script:window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($item in $items) {
+                if ($item.Current.Name -match '^EmberRoute startup failed \([A-Za-z0-9_-]+\)') {
+                    $Failure += " " + $Matches[0]
+                    break
+                }
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] { }
+    }
     throw $Failure
 }
 function FindNamed($Element,[string]$Name) {
@@ -38,7 +49,7 @@ try {
         }
     } 'Native EmberRoute window did not appear.'
     if ($window.Current.Name -ne 'EmberRoute') { throw 'Unexpected native program window' }
-    $null = Until { FindNamed $window 'Not connected' } 'Local EmberRoute status did not render.'
+    $null = Until { FindNamed $window 'Choose a config, then tap the power button.' } 'Local EmberRoute status did not render.'
     PressNamed $window 'Configs'
     $null = Until { FindNamed $window 'Import collection' } 'Native Configs tab did not render.'
     PressNamed $window 'Add a profile'

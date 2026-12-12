@@ -45,6 +45,27 @@ jobs:
           if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
             throw 'Test engine SHA-256 mismatch.'
           }
+      - name: Ensure shared Microsoft WebView2 Runtime on the temporary runner
+        shell: pwsh
+        run: |
+          $reg = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          function Get-RuntimeVersion {
+            (Get-ItemProperty -LiteralPath $reg -Name pv -ErrorAction SilentlyContinue).pv
+          }
+          $version = Get-RuntimeVersion
+          if (!$version -or ([version]$version -lt [version]'140.0')) {
+            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            $signature = Get-AuthenticodeSignature -FilePath $setup
+            if ($signature.Status -ne 'Valid' -or ($signature.SignerCertificate.Subject -notmatch '(^|,)\s*CN=Microsoft Corporation(,|$)')) {
+              throw 'The downloaded WebView2 bootstrapper is not signed by Microsoft.'
+            }
+            $install = Start-Process -FilePath $setup -ArgumentList '/silent','/install' -PassThru -Wait
+            if ($install.ExitCode -ne 0) { throw "WebView2 prerequisite failed (exit $($install.ExitCode))." }
+            $version = Get-RuntimeVersion
+          }
+          if (!$version -or ([version]$version -lt [version]'140.0')) { throw 'Required shared WebView2 Runtime was not registered.' }
+          Write-Host "Shared WebView2 Runtime: $version"
       - name: Run interactive Windows native shell smoke
         shell: pwsh
         run: |

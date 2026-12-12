@@ -33,6 +33,13 @@ internal sealed class EmberWindow : Form
         { "/", "/app.js", "/app.css" };
     private readonly CancellationTokenSource life = new();
     private readonly WebView2 view = new() { Dock = DockStyle.Fill };
+    private readonly Label launchStatus = new()
+    {
+        Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+        Text = "Preparing EmberRoute…", ForeColor = Color.White,
+        BackColor = Color.FromArgb(10, 10, 10), UseMnemonic = false
+    };
+    private string startupStage = "backend";
     private readonly string sessionDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "EmberRoute", "WebViewSessions", Guid.NewGuid().ToString("N"));
@@ -49,6 +56,8 @@ internal sealed class EmberWindow : Form
         ClientSize = new Size(600, 745);
         StartPosition = FormStartPosition.CenterScreen;
         Controls.Add(view);
+        Controls.Add(launchStatus);
+        launchStatus.BringToFront();
         Shown += async (_, _) => await LoadAsync();
         FormClosing += async (_, e) =>
         {
@@ -124,13 +133,22 @@ internal sealed class EmberWindow : Form
             landing = url.AbsoluteUri;
             origin = new Uri(url.GetLeftPart(UriPartial.Authority));
             if (closing) return;
+            startupStage = "runtime";
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: sessionDir);
             if (closing) return;
+            startupStage = "controller";
             var controllerOptions = env.CreateCoreWebView2ControllerOptions();
             controllerOptions.IsInPrivateModeEnabled = true;
             await view.EnsureCoreWebView2Async(env, controllerOptions);
             if (closing) return;
+            startupStage = "policy";
             Configure(view.CoreWebView2);
+            startupStage = "navigation";
+            view.CoreWebView2.NavigationCompleted += (_, e) =>
+            {
+                if (e.IsSuccess) launchStatus.Hide();
+                else LaunchFailed($"navigation-{e.WebErrorStatus}");
+            };
             view.CoreWebView2.Navigate(landing);
         }
         catch (Exception) when (closing) { }
@@ -138,10 +156,21 @@ internal sealed class EmberWindow : Form
             OperationCanceledException or System.ComponentModel.Win32Exception or
             WebView2RuntimeNotFoundException or System.Runtime.InteropServices.COMException)
         {
-            MessageBox.Show(this, "EmberRoute could not initialize. Check that the full package and the Microsoft Edge WebView2 Runtime are installed.",
-                "EmberRoute", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            Close();
+            LaunchFailed(startupStage + "-" + ex.GetType().Name);
         }
+    }
+
+    private void LaunchFailed(string stage)
+    {
+        if (closing) return;
+        // A stage and exception type help troubleshoot without showing the
+        // private loopback address, bearer token, profile or user paths.
+        string display = "EmberRoute startup failed (" + stage + "). Check that the full package and Microsoft Edge WebView2 Runtime are installed.";
+        launchStatus.Text = display;
+        launchStatus.AccessibleName = display;
+        launchStatus.Show();
+        launchStatus.BringToFront();
+        backend?.StandardInput.Close();
     }
 
     private bool IsLocal(string value, out Uri? uri) =>
