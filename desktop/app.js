@@ -61,9 +61,19 @@ function updateConnect(){
 }
 function paintConnection(data){
  stateAvailable=true;
- mode=data.mode==="tunnel"?"tunnel":"proxy";
+ mode=data.mode==="tunnel"?"tunnel":data.mode==="unavailable"?"unavailable":"proxy";
  const tunnel=mode==="tunnel";
  elevated=!tunnel||!data.needsElevation;
+ if(mode==="unavailable"){
+  connected=false;phase="disconnected";elevated=false;
+  $("brand-caption").textContent="WINDOWS PREVIEW";
+  $("routing-title").textContent="Interface preview";
+  $("routing-copy").textContent="Manage and share profiles. This build cannot create a proxy or a system-wide tunnel.";
+  statusText("Not connected");
+  description("Windows tunneling is unavailable in this interface preview.");
+  $("details").textContent="";$("details").hidden=true;
+  updateConnect();return;
+ }
  $("brand-caption").textContent=tunnel?"PERSONAL TUNNEL":"LOCAL PROXY";
  $("routing-title").textContent=tunnel?"Windows tunnel":"Local SOCKS5 only";
  $("routing-copy").textContent=tunnel?"Connecting changes Windows network routes for this device. Disconnect when you are finished.":"Only apps configured to use the local SOCKS5 proxy are routed through it. This is not a system-wide VPN.";

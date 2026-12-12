@@ -185,6 +185,10 @@ func serve(s *supervisor, lease io.Reader) error {
 		var out object
 		switch r.URL.Path {
 		case "/start":
+			if lease != nil {
+				out = object{"error": "Native preview cannot start network connections"}
+				break
+			}
 			r.Body = http.MaxBytesReader(w, r.Body, 512<<10)
 			buf, e := io.ReadAll(r.Body)
 			if e != nil {
@@ -226,13 +230,18 @@ func serve(s *supervisor, lease io.Reader) error {
 				out = object{"image": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)}
 			}
 		case "/state":
-			out = s.state()
-			if lease != nil && runtime.GOOS == "windows" {
-				out["nativeShell"] = true
+			if lease != nil {
+				out = object{"mode": "unavailable", "state": "disconnected", "nativeShell": true}
+			} else {
+				out = s.state()
 			}
 		case "/stop":
-			s.stop()
-			out = object{"state": "Stopped"}
+			if lease != nil {
+				out = object{"mode": "unavailable", "state": "disconnected", "nativeShell": true}
+			} else {
+				s.stop()
+				out = object{"state": "Stopped"}
+			}
 		default:
 			http.NotFound(w, r)
 			return
@@ -265,25 +274,31 @@ func serve(s *supervisor, lease io.Reader) error {
 	}
 	return err
 }
+
 func main() {
 	a, ok := engineAsset(runtime.GOOS, runtime.GOARCH)
 	archive := flag.String("engine-archive", "", "path to official "+a.name)
 	nativeShell := flag.Bool("native-shell", false, "end this session when the native window closes stdin")
 	flag.Parse()
+	if *nativeShell {
+		// Native shell remains intentionally profile-only until its privileged
+		// broker has been integrated and independently verified.
+		if err := serve(&supervisor{}, os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "EMBER_BOOT_LISTEN")
+			os.Exit(1)
+		}
+		return
+	}
 	if !ok || strings.TrimSpace(*archive) == "" {
 		fmt.Fprintln(os.Stderr, "Use -engine-archive", a.name, "downloaded from https://github.com/SagerNet/sing-box/releases/tag/v"+version)
 		os.Exit(2)
 	}
-	var lease io.Reader
-	if *nativeShell {
-		lease = os.Stdin
-	}
-	if err := run(a, *archive, lease); err != nil {
+	if err := run(a, *archive); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
-func run(a asset, path string, lease io.Reader) error {
+func run(a asset, path string) error {
 	dir, err := os.MkdirTemp("", "emberroute-engine-")
 	if err != nil {
 		return err
@@ -295,7 +310,7 @@ func run(a asset, path string, lease io.Reader) error {
 	}
 	s := &supervisor{engine: bin}
 	defer s.stop()
-	return serve(s, lease)
+	return serve(s, nil)
 }
 
 //go:embed app.js

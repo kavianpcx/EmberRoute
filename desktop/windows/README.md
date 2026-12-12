@@ -13,10 +13,9 @@ repository's Go toolchain:
     cd desktop
     go build -trimpath -o ../dist/windows/emberroute-backend.exe .
 
-Supply the pinned official sing-box ZIP described in the desktop README as
-`dist/windows/sing-box-1.14.9-windows-amd64.zip` and launch `EmberRoute.exe`.
-Keep the executables and archive together in a user-owned trusted directory.
-The Go program checks the archive's embedded SHA-256 before extraction.
+Launch `dist/windows/EmberRoute.exe` with its sibling backend file. This UI-only
+mode does not require or run a network engine. The backend rejects connection
+requests independently of the disabled power button.
 The Windows QA workflow builds the components and exercises the native window,
 Home, Configs, the import dialog, Settings and backend shutdown as a standard
 user. It does not test privileged traffic routing. A passing run retains the

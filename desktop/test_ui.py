@@ -19,11 +19,22 @@ collection = base64.b64encode((link + "\n" + ss).encode()).decode()
 
 # Closing the native parent's private stdin lease ends the backend session;
 # an ordinary CLI launch without the native flag does not depend on stdin.
-with subprocess.Popen([str(launcher), "-native-shell", "-engine-archive", str(archive)],
+with subprocess.Popen([str(launcher), "-native-shell"],
                       text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as leased:
     try:
         private = leased.stdout.readline().strip()
         assert private.startswith("Open in your browser: http://127.0.0.1:")
+        import json
+        local, secret = private.split("Open in your browser: ", 1)[1].split("/#", 1)
+        def native_rpc(endpoint, data=b""):
+            req=urllib.request.Request(local+endpoint, data=data, method="POST",
+                headers={"Origin":local,"Authorization":"Bearer "+secret})
+            with urllib.request.urlopen(req,timeout=4) as response:
+                return json.load(response)
+        assert native_rpc("/state")=={"mode":"unavailable","state":"disconnected","nativeShell":True}
+        assert len(native_rpc("/import",link.encode())["profiles"])==1
+        assert native_rpc("/qr",link.encode())["image"].startswith("data:image/png;base64,")
+        assert "cannot start network" in native_rpc("/start",link.encode())["error"]
         leased.stdin.close()
         assert leased.wait(timeout=8)==0
     finally:

@@ -34,17 +34,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Backend build did not finish' }
           Pop-Location
           if (!(Test-Path (Join-Path $dest 'EmberRoute.exe'))) { throw 'Native program missing' }
-      - name: Fetch and verify the exact test engine
-        shell: pwsh
-        run: |
-          $dest = Join-Path $env:RUNNER_TEMP 'emberroute-windows-qa'
-          $asset = 'sing-box-1.14.9-windows-amd64.zip'
-          $file = Join-Path $dest $asset
-          Invoke-WebRequest "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/$asset" -OutFile $file
-          $expected = '51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1'
-          if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
-            throw 'Test engine SHA-256 mismatch.'
-          }
       - name: Ensure shared Microsoft WebView2 Runtime on the temporary runner
         shell: pwsh
         run: |

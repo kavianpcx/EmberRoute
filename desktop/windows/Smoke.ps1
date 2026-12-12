@@ -49,7 +49,7 @@ try {
         }
     } 'Native EmberRoute window did not appear.'
     if ($window.Current.Name -ne 'EmberRoute') { throw 'Unexpected native program window' }
-    $null = Until { FindNamed $window 'Choose a config, then tap the power button.' } 'Local EmberRoute status did not render.'
+    $null = Until { FindNamed $window 'Windows tunneling is unavailable in this interface preview.' } 'Local EmberRoute status did not render.'
     PressNamed $window 'Configs'
     $null = Until { FindNamed $window 'Import collection' } 'Native Configs tab did not render.'
     PressNamed $window 'Add a profile'

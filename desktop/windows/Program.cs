@@ -93,12 +93,12 @@ internal sealed class EmberWindow : Form
     {
         try
         {
+            startupStage = "package";
             string root = AppContext.BaseDirectory;
             string agent = Path.Combine(root, "emberroute-backend.exe");
-            string engine = Path.Combine(root, "sing-box-1.14.9-windows-amd64.zip");
-            if (!File.Exists(agent) || !File.Exists(engine))
+            if (!File.Exists(agent))
             {
-                throw new InvalidOperationException("The bundled backend or engine is missing.");
+                throw new InvalidOperationException("The bundled backend is missing.");
             }
             var options = new ProcessStartInfo
             {
@@ -106,15 +106,16 @@ internal sealed class EmberWindow : Form
                 WorkingDirectory = root,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
+                RedirectStandardError = true,
                 RedirectStandardInput = true,
                 CreateNoWindow = true
             };
             options.ArgumentList.Add("-native-shell");
-            options.ArgumentList.Add("-engine-archive");
-            options.ArgumentList.Add(engine);
+            startupStage = "backend-launch";
             backend = Process.Start(options) ?? throw new InvalidOperationException("The backend did not start.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(18));
+            startupStage = "backend-handshake";
             var output = backend.StandardOutput;
             var firstLine = new StringBuilder(160);
             var one = new char[1];
@@ -125,6 +126,18 @@ internal sealed class EmberWindow : Form
                 firstLine.Append(one[0]);
             }
             string line = firstLine.ToString().TrimEnd('\r');
+            if (line.Length == 0)
+            {
+                if (backend.HasExited)
+                {
+                    startupStage = "backend-exit-" + backend.ExitCode;
+                    string errorCode = (await backend.StandardError.ReadLineAsync(timeout.Token) ?? "").Trim();
+                    if (errorCode is "EMBER_BOOT_LISTEN")
+                        startupStage += "-" + errorCode;
+                }
+                else startupStage = "backend-empty-handshake";
+                throw new InvalidOperationException("The backend did not start a local session.");
+            }
             if (!PrivateUrl.IsMatch(line) ||
                 !Uri.TryCreate(line["Open in your browser: ".Length..], UriKind.Absolute, out var url))
             {
@@ -134,7 +147,7 @@ internal sealed class EmberWindow : Form
             origin = new Uri(url.GetLeftPart(UriPartial.Authority));
             if (closing) return;
             startupStage = "runtime";
-            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: sessionDir);
+            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(sessionDir, "WebView"));
             if (closing) return;
             startupStage = "controller";
             var controllerOptions = env.CreateCoreWebView2ControllerOptions();
