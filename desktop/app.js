@@ -3,7 +3,7 @@
 const $=id=>document.getElementById(id);
 const token=location.hash.slice(1);
 const ready=/^[a-f0-9]{64}$/.test(token);
-let groups=[], ungrouped=[], active=null, connected=false, busy=false, activeView="configs";
+let groups=[], ungrouped=[], active=null, connected=false, busy=false, activeView="home";
 let collection=false, replaceGroup=null, importBusy=false, shareProfile=null, shareAttempt=0;
 
 function node(tag, className, text) {
@@ -22,9 +22,11 @@ function button(label, className, click, glyph) {
  const b=node("button",className);b.type="button";
  if(glyph)b.append(icon(glyph));b.append(label);b.addEventListener("click",click);return b;
 }
-async function request(path, body=""){
+async function request(path, body="", consent=false){
  if(!ready)throw Error("Open the private address printed by the launcher.");
- const response=await fetch(path,{method:"POST",headers:{Authorization:"Bearer "+token},body});
+ const headers={Authorization:"Bearer "+token};
+ if(consent)headers["X-Ember-Tunnel-Consent"]="confirmed";
+ const response=await fetch(path,{method:"POST",headers,body});
  if(!response.ok)throw Error("The launcher rejected the request. Reopen its private address if needed.");
  const data=await response.json();
  if(data.error)throw Error(data.error);
@@ -40,47 +42,93 @@ function selectView(next) {
 }
 for(const item of document.querySelectorAll(".nav"))item.addEventListener("click",()=>selectView(item.dataset.view));
 
+const tunnelStates=new Set(["disconnected","connecting","ready","stopping","error"]);
+let mode="", phase="disconnected", elevated=true, stateAvailable=false, stateGeneration=0;
+let lastOperationError="";
+
 function statusText(text){$("status").textContent=text;}
+function description(text){$("state-description").textContent=text;}
 function updateConnect(){
  $("active-profile").textContent=active?.name||(connected?"Existing local session":"No config selected");
- $("start").disabled=!active||busy||!ready;
+ $("active-description").textContent=active?protocol(active):"Use the + at the top to add a config.";
+ $("choose-config").hidden=!active;
+ $("start").disabled=busy||!stateAvailable||!ready||!elevated||phase==="connecting"||phase==="stopping";
+ $("start").setAttribute("aria-label",active?"Connect":"Add a profile");
  $("start").hidden=connected;
  $("stop").hidden=!connected;
- $("stop").disabled=busy;
+ $("stop").disabled=busy||phase==="stopping";
+ $("power-ring").dataset.state=phase;
 }
 function paintConnection(data){
- connected=Boolean(data.address);
- $("details").textContent=connected?"SOCKS5 "+data.address+"\nUsername: "+data.username+"\nPassword: "+data.password:"";
- $("details").hidden=!connected;
- $("no-details").hidden=connected;
- statusText(connected?"Local proxy listening":"Disconnected");
+ stateAvailable=true;
+ mode=data.mode==="tunnel"?"tunnel":"proxy";
+ const tunnel=mode==="tunnel";
+ elevated=!tunnel||!data.needsElevation;
+ $("brand-caption").textContent=tunnel?"PERSONAL TUNNEL":"LOCAL PROXY";
+ $("routing-title").textContent=tunnel?"Windows tunnel":"Local SOCKS5 only";
+ $("routing-copy").textContent=tunnel?"Connecting changes Windows network routes for this device. Disconnect when you are finished.":"Only apps configured to use the local SOCKS5 proxy are routed through it. This is not a system-wide VPN.";
+ if(tunnel){
+  phase=tunnelStates.has(data.state)?data.state:"error";
+  connected=phase==="ready"||phase==="connecting"||phase==="stopping";
+  const labels={disconnected:"Not connected",connecting:"Connecting…",ready:"Tunnel ready",stopping:"Disconnecting…",error:"Could not start"};
+  const copy={disconnected:"Choose a config, then tap the power button.",connecting:"Setting up the Windows connection.",ready:"Windows has opened the tunnel.",stopping:"Restoring the connection.",error:"Check your configuration and try again."};
+  statusText(labels[phase]);
+  if(phase==="ready")lastOperationError="";
+  description(data.message||lastOperationError||(!elevated?(data.nativeShell?"Windows tunneling is unavailable in this unprivileged preview.":"Close EmberRoute and run it as administrator to connect."):copy[phase]));
+  $("stop").setAttribute("aria-label",phase==="connecting"?"Cancel connection":"Disconnect");
+  $("details").textContent=phase==="ready"&&typeof data.adapter==="string"?"Adapter: "+data.adapter:"";
+ }else{
+  connected=Boolean(data.address);phase=connected?"ready":"disconnected";
+  statusText(connected?"Local proxy listening":"Not connected");
+  description(connected?"Configure the apps you want to route through this proxy. This does not confirm the remote server is reachable.":"Choose a config, then tap the power button.");
+  $("stop").setAttribute("aria-label","Disconnect");
+  $("details").textContent=connected?"SOCKS5 "+data.address+"\nUsername: "+data.username+"\nPassword: "+data.password:"";
+ }
+ $("details").hidden=!$("details").textContent;
+ updateConnect();
 }
-async function changeConnection(start){
+async function changeConnection(start,consent=false){
  if(busy||start&&!active)return;
- busy=true;updateConnect();
- statusText(start?"Starting proxy…":"Stopping proxy…");
+ busy=true;stateGeneration++;lastOperationError="";phase=start?"connecting":"stopping";updateConnect();
+ statusText(start?(mode==="tunnel"?"Connecting…":"Starting proxy…"):"Disconnecting…");
+ description(start?"Setting up the selected connection.":"Stopping the current connection.");
  try{
-  paintConnection(await request(start?"/start":"/stop",start?active.config:""));
-  if(connected)selectView("home");
- }catch(error){statusText(error.message);}
+  paintConnection(await request(start?"/start":"/stop",start?active.config:"",consent));
+ }catch(error){phase="error";statusText("Could not "+(start?"connect":"disconnect"));lastOperationError=error.message;description(error.message);}
  finally{busy=false;updateConnect();}
 }
-$("start").addEventListener("click",()=>changeConnection(true));
+$("start").addEventListener("click",()=>{
+ if(!active){openImport(false);return;}
+ if(mode==="tunnel")$("tunnel-consent").showModal();else changeConnection(true);
+});
 $("stop").addEventListener("click",()=>changeConnection(false));
-
+$("choose-config").addEventListener("click",()=>selectView("configs"));
+$("consent-cancel").addEventListener("click",()=>$("tunnel-consent").close());
+$("consent-confirm").addEventListener("click",()=>{$("tunnel-consent").close();if(elevated&&mode==="tunnel")changeConnection(true,true);});
+let readingState=false;
+async function syncState(){
+ if(busy||readingState||!ready)return;
+ readingState=true;
+ const generation=stateGeneration;
+ try{
+  const data=await request("/state");
+  if(!busy&&generation===stateGeneration)paintConnection(data);
+ }catch(error){if(!stateAvailable){statusText("Launcher unavailable");description(error.message);}}
+ finally{readingState=false;}
+}
 function protocol(profile){return {"openvpn-client":"OpenVPN","shadowsocks":"Shadowsocks","ssh":"SSH","vmess":"VMess","vless":"VLESS","trojan":"Trojan"}[profile.kind]||profile.kind;}
 function profileRow(profile){
  const selected=active===profile;
  const row=node("div",selected?"profile-row selected":"profile-row");
  const pick=button("", "choose", ()=>{
    if(active===profile)return;
-   if(connected||busy){statusText("Disconnect before switching profiles.");return;}
+   if(connected||busy){description("Disconnect before switching profiles.");return;}
    active=profile;
    for(const current of $("library").querySelectorAll(".profile-row")){
     const b=current.querySelector("button.choose"), now=b===pick;
     current.classList.toggle("selected",now);b.setAttribute("aria-pressed",String(now));
    }
-   statusText("Disconnected");updateConnect();
+   updateConnect();
  },"radio");
  pick.setAttribute("aria-pressed",String(selected));
  const body=node("span","profile-label");
@@ -150,7 +198,7 @@ $("import-form").addEventListener("submit",async e=>{
   else ungrouped.push(profiles[0]);
   if(!active)active=profiles[0];
   $("profile").value="";$("import-dialog").close();render();
-  if(!connected)statusText("Disconnected");
+
  }catch(error){$("import-feedback").textContent=error.message;}
  finally{importBusy=false;$("import-confirm").disabled=$("import-cancel").disabled=false;}
 });
@@ -204,5 +252,5 @@ $("export-share").addEventListener("click",()=>{
  $("share-feedback").textContent="Export requested. Store the downloaded file securely.";
 });
 render();
-if(!ready)statusText("Open the private address printed by the launcher.");
-else request("/state").then(data=>{paintConnection(data);updateConnect();}).catch(error=>statusText(error.message));
+if(!ready)description("Open the private address printed by the launcher.");
+else{syncState();setInterval(()=>{if(mode==="tunnel")syncState();},1600);}

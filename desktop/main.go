@@ -145,7 +145,7 @@ func socksReady(addr, pass string) bool {
 	_, e = io.ReadFull(c, response[:])
 	return e == nil && response == [2]byte{1, 0}
 }
-func serve(s *supervisor) error {
+func serve(s *supervisor, lease io.Reader) error {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -227,6 +227,9 @@ func serve(s *supervisor) error {
 			}
 		case "/state":
 			out = s.state()
+			if lease != nil && runtime.GOOS == "windows" {
+				out["nativeShell"] = true
+			}
 		case "/stop":
 			s.stop()
 			out = object{"state": "Stopped"}
@@ -240,6 +243,14 @@ func serve(s *supervisor) error {
 	server := &http.Server{Handler: h, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 15 * time.Second}
 	sig, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if lease != nil {
+		go func() {
+			// The native parent holds this stdin pipe open. Close or crash
+			// cancels the private session and then the managed engine.
+			_, _ = io.Copy(io.Discard, lease)
+			stop()
+		}()
+	}
 	go func() {
 		<-sig.Done()
 		s.stop()
@@ -257,17 +268,22 @@ func serve(s *supervisor) error {
 func main() {
 	a, ok := engineAsset(runtime.GOOS, runtime.GOARCH)
 	archive := flag.String("engine-archive", "", "path to official "+a.name)
+	nativeShell := flag.Bool("native-shell", false, "end this session when the native window closes stdin")
 	flag.Parse()
 	if !ok || strings.TrimSpace(*archive) == "" {
 		fmt.Fprintln(os.Stderr, "Use -engine-archive", a.name, "downloaded from https://github.com/SagerNet/sing-box/releases/tag/v"+version)
 		os.Exit(2)
 	}
-	if err := run(a, *archive); err != nil {
+	var lease io.Reader
+	if *nativeShell {
+		lease = os.Stdin
+	}
+	if err := run(a, *archive, lease); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
-func run(a asset, path string) error {
+func run(a asset, path string, lease io.Reader) error {
 	dir, err := os.MkdirTemp("", "emberroute-engine-")
 	if err != nil {
 		return err
@@ -279,7 +295,7 @@ func run(a asset, path string) error {
 	}
 	s := &supervisor{engine: bin}
 	defer s.stop()
-	return serve(s)
+	return serve(s, lease)
 }
 
 //go:embed app.js

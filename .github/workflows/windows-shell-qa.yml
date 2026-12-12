@@ -1,0 +1,36 @@
+name: EmberRoute Windows shell build
+on:
+  workflow_dispatch:
+  push:
+    branches: ['qa/windows-native-*']
+    paths: ['desktop/**', '.github/workflows/windows-shell-qa.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile the Windows frontend and backend
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'emberroute-windows-qa'
+          dotnet publish desktop/windows/EmberRoute.Windows.csproj -c Release -r win-x64 --self-contained false -o $dest
+          if ($LASTEXITCODE -ne 0) { throw 'Native shell build did not finish' }
+          Push-Location desktop
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop Go tests failed' }
+          go build -trimpath -o (Join-Path $dest 'emberroute-backend.exe') .
+          if ($LASTEXITCODE -ne 0) { throw 'Backend build did not finish' }
+          Pop-Location
+          if (!(Test-Path (Join-Path $dest 'EmberRoute.exe'))) { throw 'Native program missing' }
