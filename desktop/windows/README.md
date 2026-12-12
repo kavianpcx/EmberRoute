@@ -17,8 +17,10 @@ Supply the pinned official sing-box ZIP described in the desktop README as
 `dist/windows/sing-box-1.14.9-windows-amd64.zip` and launch `EmberRoute.exe`.
 Keep the executables and archive together in a user-owned trusted directory.
 The Go program checks the archive's embedded SHA-256 before extraction.
-The Windows build workflow compiles the separate components; it does not
-prove Windows GUI interaction, runtime availability, or traffic routing.
+The Windows QA workflow builds the components and exercises the native window,
+Home, Configs, the import dialog, Settings and backend shutdown as a standard
+user. It does not test privileged traffic routing. A passing run retains the
+interface-only package under Actions; it is not a public release.
 
 The shell receives a fresh URL from its own child via stdout; it does not put
 the token in the command line. The WebView allows only the exact loopback
