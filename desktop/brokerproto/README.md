@@ -32,3 +32,21 @@ live retained process handle, match Windows token user and nonzero session, and
 require an installer-owned image verifier. Unconfigured verification is refused.
 Cross-compiled tests create one temporary unconnected handle (no privileges or
 route writes) to check namespace exclusivity.
+
+The disconnected installer preflight validates a fixed local install filename
+inside the EmberRoute directory under the OS-known Program Files folder. The
+file and directories are opened by handle without following terminal reparse
+points; the final normalized DOS path is checked exactly and handles remain
+open with no write/delete sharing during verification. The protected owner and
+DACL policy rejects user/unknown mutation grants. Native WinVerifyTrust checks
+the locked file, with no UI and cache-only chain revocation. The SHA-256 pin
+matches the full public DER leaf certificate from that same trust state.
+
+There is no production pin, trusted OS-known-folder provisioning, or approved
+leaf-certificate extractor wired here. In particular, do not use "first
+certificate found in PE" as the leaf: use the verified state and exact primary
+signer. Establish launch-time file identity: retain the same verified file
+against modification/replacement across launch and IPC, not merely a filename
+reported later by QueryFullProcessImageName. Test signed installed binaries,
+same-SID substitutes, parent junctions and tampering on Windows before wiring
+privileged IPC. No test installs roots or alters a real Program Files tree.
