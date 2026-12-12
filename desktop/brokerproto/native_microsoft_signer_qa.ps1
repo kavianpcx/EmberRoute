@@ -11,7 +11,7 @@ $candidates = @(
   (Join-Path $system 'cmd.exe'),
   (Join-Path $system 'msiexec.exe')
 )
-$go = (Get-Command go -CommandType Application).Source
+$go = (Get-Command go -CommandType Application | Select-Object -First 1).Source
 $verified = 0
 try {
   foreach ($path in $candidates) {
